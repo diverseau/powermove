@@ -9,13 +9,13 @@ pub use merge::merge_text;
 pub use scan::{scan_extension, scan_text};
 
 use crate::{Error, Result};
+use pm_os::fs::OpenOptionsExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -44,7 +44,9 @@ pub trait ExtensionHost: Send + Sync {
     fn reload(&self, ids: &[String]);
     /// Activation records for installed extensions in each settled owner.
     fn health(&self) -> Result<Vec<Value>> {
-        Err(Error::unavailable("per-window extension activation records"))
+        Err(Error::unavailable(
+            "per-window extension activation records",
+        ))
     }
     /// The authoring pack written into each agent workspace (`api/`).
     fn api_pack(&self) -> Vec<(String, String)>;
@@ -98,7 +100,8 @@ fn name(entry: &fs::DirEntry) -> Result<String> {
 fn read_regular(path: &Path, relative: &str, budget: &mut Budget) -> Result<Vec<u8>> {
     let mut file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .nofollow()
+        .nonblock()
         .open(path)
         .map_err(|e| {
             if e.raw_os_error() == Some(libc::ELOOP) {

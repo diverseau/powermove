@@ -1,11 +1,10 @@
 //! Explicit native registration, never launch-time setup. Review is read-only;
 //! Claude Desktop changes require a host consent decision before any write.
 use crate::{Error, Result};
+use pm_os::fs::OpenOptionsExt;
 use serde_json::{Value, json};
-use std::os::{
-    fd::AsRawFd,
-    unix::fs::{OpenOptionsExt, PermissionsExt},
-};
+#[cfg(unix)]
+use std::os::{fd::AsRawFd, unix::fs::PermissionsExt};
 use std::{
     fs,
     io::{Read, Write},
@@ -302,13 +301,7 @@ impl Registration {
                 "Client settings changed. Review registration again before changing them.",
             ));
         }
-        let lock_parent = directory(&self.profile.join("mcp"), true)?;
-        let lock = open_at(
-            &lock_parent,
-            "client-registration.lock",
-            libc::O_CREAT | libc::O_RDWR,
-            0o600,
-        )?;
+        let lock = registration_lock(&self.profile.join("mcp"))?;
         lock.lock()?;
         if read(&plan.review.path)? != plan.before {
             return Err(conflict(
@@ -578,6 +571,29 @@ fn archive_copy(profile: &Path, before: &Option<Vec<u8>>) -> Result<Option<PathB
     file.sync_all()?;
     Ok(Some(path))
 }
+/// The lock file that serializes registrations of this profile.
+#[cfg(unix)]
+fn registration_lock(folder: &Path) -> Result<fs::File> {
+    let lock_parent = directory(folder, true)?;
+    open_at(
+        &lock_parent,
+        "client-registration.lock",
+        libc::O_CREAT | libc::O_RDWR,
+        0o600,
+    )
+}
+#[cfg(windows)]
+fn registration_lock(folder: &Path) -> Result<fs::File> {
+    fs::create_dir_all(folder)?;
+    Ok(fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .nofollow()
+        .open(folder.join("client-registration.lock"))?)
+}
+#[cfg(unix)]
 fn directory(path: &Path, create: bool) -> Result<fs::File> {
     use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
     let mut parent = fs::File::open("/")?;
@@ -607,6 +623,7 @@ fn directory(path: &Path, create: bool) -> Result<fs::File> {
     }
     Ok(parent)
 }
+#[cfg(unix)]
 fn open_at(parent: &fs::File, name: &str, flags: i32, mode: u32) -> Result<fs::File> {
     use std::os::fd::FromRawFd;
     let name =
@@ -625,6 +642,70 @@ fn open_at(parent: &fs::File, name: &str, flags: i32, mode: u32) -> Result<fs::F
     }
     Ok(unsafe { fs::File::from_raw_fd(fd) })
 }
+/// Windows: `ReplaceFileW` swaps the new settings in and leaves the
+/// displaced file as the archive, as RENAME_SWAP does; a file that is new
+/// refuses to replace one that arrived meanwhile, as RENAME_EXCL does.
+#[cfg(windows)]
+fn publish(path: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<Option<PathBuf>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_WRITE_THROUGH, MoveFileExW, REPLACEFILE_WRITE_THROUGH, ReplaceFileW,
+    };
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+    let parent_path = path
+        .parent()
+        .ok_or_else(|| Error::invalid("Invalid settings path"))?;
+    fs::create_dir_all(parent_path)?;
+    let archive_name = || format!(".powermove-archive-{}", pm_kernel::new_id("registration"));
+    let temp = parent_path.join(archive_name());
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    file.write_all(after)?;
+    file.sync_all()?;
+    drop(file);
+    let Some(before) = before else {
+        // SAFETY: NUL-terminated wide paths.
+        if unsafe {
+            MoveFileExW(
+                wide(&temp).as_ptr(),
+                wide(path).as_ptr(),
+                MOVEFILE_WRITE_THROUGH,
+            )
+        } == 0
+        {
+            let error = std::io::Error::last_os_error();
+            let _ = fs::remove_file(&temp);
+            return Err(error.into());
+        }
+        return Ok(None);
+    };
+    let archive_path = parent_path.join(archive_name());
+    // SAFETY: NUL-terminated wide paths; the reserved pointers are null.
+    let replaced = unsafe {
+        ReplaceFileW(
+            wide(path).as_ptr(),
+            wide(&temp).as_ptr(),
+            wide(&archive_path).as_ptr(),
+            REPLACEFILE_WRITE_THROUGH,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if replaced == 0 {
+        let error = std::io::Error::last_os_error();
+        let _ = fs::remove_file(&temp);
+        return Err(error.into());
+    }
+    if read(&archive_path)?.as_deref() != Some(before) {
+        return Err(conflict(
+            "Client settings changed during publication. Both configurations were retained; inspect settings before retrying.",
+        ));
+    }
+    Ok(Some(archive_path))
+}
+#[cfg(unix)]
 fn publish(path: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<Option<PathBuf>> {
     let parent_path = path
         .parent()
@@ -686,7 +767,7 @@ fn publish(path: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<Option<Pa
     }
     let archive = if before.is_some() {
         let displaced = open_at(&parent, &temp, libc::O_RDONLY, 0)?;
-        displaced.set_permissions(fs::Permissions::from_mode(0o600))?;
+        pm_os::fs::set_file_mode(&displaced, 0o600)?;
         let archive_path = parent_path.join(&temp);
         let actual = read(&archive_path)?;
         if actual.as_deref() != before {

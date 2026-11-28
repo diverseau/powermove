@@ -104,14 +104,14 @@ impl DiskMediaRecord {
     /// Open the exact bytes, refusing links and cloud placeholders before reading.
     /// Full verification deliberately ignores mtime as an identity shortcut.
     pub fn open_verified(&self) -> Result<File> {
-        use std::os::unix::fs::MetadataExt;
+        use pm_os::fs::MetadataExt;
         let path = self
             .owned_path
             .as_ref()
             .or(self.source_path.as_ref())
             .ok_or_else(|| anyhow::anyhow!("media has no payload"))?;
         let mut file = open_regular(path)?;
-        let before = file.metadata()?;
+        let before = pm_os::fs::fstat(&file)?;
         ensure!(before.len() == self.size, "media length changed");
         let mut hash = Sha256::new();
         let mut total = 0u64;
@@ -125,9 +125,9 @@ impl DiskMediaRecord {
             ensure!(total <= self.size, "media length changed");
             hash.update(&buffer[..n]);
         }
-        let after = file.metadata()?;
-        let current = fs::symlink_metadata(path)?;
-        let identity = |m: &fs::Metadata| {
+        let after = pm_os::fs::fstat(&file)?;
+        let current = pm_os::fs::lstat(path)?;
+        let identity = |m: &pm_os::fs::Stat| {
             (
                 m.dev(),
                 m.ino(),

@@ -2024,6 +2024,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu-allocator"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51255ea7cfaadb6c5f1528d43e92a82acb2b96c43365989a28b2d44ee38f8795"
+dependencies = [
+ "hashbrown 0.16.1",
+ "log",
+ "presser",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "gpui-ce"
 version = "0.2.2"
 dependencies = [
@@ -2369,6 +2382,8 @@ version = "0.16.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
 dependencies = [
+ "allocator-api2",
+ "equivalent",
  "foldhash 0.2.0",
 ]
 
@@ -3272,6 +3287,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "metal"
 version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4153,6 +4177,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "ordered-float"
+version = "5.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f59006ce1e204c30956638535b74d317bca99477b9356dfaec54c37f6f600ab"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "os_info"
 version = "3.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4883,6 +4916,7 @@ name = "pm-aero-core"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "pm-os",
  "serde_json",
  "sha2",
 ]
@@ -4893,6 +4927,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
+ "pm-os",
  "png",
  "serde",
  "serde_json",
@@ -4909,6 +4944,7 @@ dependencies = [
  "flate2",
  "libc",
  "pm-aero-core",
+ "pm-os",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -4938,6 +4974,7 @@ dependencies = [
  "symphonia-core",
  "tempfile",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5182,6 +5219,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5218,6 +5256,7 @@ dependencies = [
  "pm-kernel",
  "pm-model",
  "pm-native-migrate",
+ "pm-os",
  "serde",
  "serde_json",
  "sha1",
@@ -5257,6 +5296,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5279,6 +5319,7 @@ dependencies = [
  "thiserror 2.0.21",
  "wgpu",
  "wgpu-hal",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -5303,6 +5344,7 @@ dependencies = [
  "pm-expr",
  "pm-fx-defs",
  "pm-model",
+ "pm-os",
  "pm-perf",
  "pm-protocol",
  "pm-render",
@@ -5331,6 +5373,7 @@ dependencies = [
  "pm-glsl",
  "pm-kernel",
  "pm-model",
+ "pm-os",
  "pm-panel-studio3d",
  "pm-scene3d",
  "regex",
@@ -5338,6 +5381,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5351,6 +5396,7 @@ dependencies = [
  "image",
  "libc",
  "md-5",
+ "moxcms",
  "pm-perf",
  "pm-protocol",
  "pm-time",
@@ -5359,6 +5405,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5470,6 +5517,7 @@ dependencies = [
  "hex",
  "libc",
  "pbkdf2",
+ "pm-os",
  "serde",
  "serde_json",
  "sha1",
@@ -5555,6 +5603,14 @@ dependencies = [
  "objc2-web-kit",
  "serde_json",
  "tungstenite",
+]
+
+[[package]]
+name = "pm-os"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5701,6 +5757,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5955,6 +6012,8 @@ dependencies = [
  "thiserror 2.0.21",
  "unicode-bidi",
  "vello_cpu",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6127,6 +6186,12 @@ checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
 ]
+
+[[package]]
+name = "presser"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "prettyplease"
@@ -6318,6 +6383,12 @@ checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
 dependencies = [
  "rand_core 0.10.1",
 ]
+
+[[package]]
+name = "range-alloc"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca45419789ae5a7899559e9512e58ca889e41f04f1f2445e9f4b290ceccd1d08"
 
 [[package]]
 name = "raw-window-handle"
@@ -7951,6 +8022,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "uds_windows"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
+dependencies = [
+ "memoffset",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ufbx"
 version = "0.11.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8436,11 +8518,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58"
 dependencies = [
  "arrayvec",
+ "bit-set 0.10.0",
  "bitflags",
  "block2 0.6.2",
  "bytemuck",
  "cfg-if",
  "cfg_aliases",
+ "gpu-allocator",
  "hashbrown 0.17.1",
  "libloading",
  "log",
@@ -8452,10 +8536,13 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "once_cell",
+ "ordered-float",
  "parking_lot",
  "portable-atomic",
  "portable-atomic-util",
  "profiling",
+ "range-alloc",
  "raw-window-handle",
  "raw-window-metal",
  "renderdoc-sys",
@@ -8464,6 +8551,8 @@ dependencies = [
  "thiserror 2.0.21",
  "wgpu-naga-bridge",
  "wgpu-types",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

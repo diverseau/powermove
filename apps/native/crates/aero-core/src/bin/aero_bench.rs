@@ -71,7 +71,20 @@ fn allocations() -> u64 {
 // Measures
 // ---------------------------------------------------------------------------
 
+/// Instructions the process has retired (macOS; zero elsewhere).
+#[cfg(not(target_os = "macos"))]
+fn instructions() -> u64 {
+    0
+}
+
+/// Resident bytes (macOS; zero elsewhere).
+#[cfg(not(target_os = "macos"))]
+fn resident() -> u64 {
+    0
+}
+
 /// Instructions the process has retired.
+#[cfg(target_os = "macos")]
 fn instructions() -> u64 {
     // SAFETY: an all-zero rusage_info_v4 is valid; the call fills it.
     unsafe {
@@ -85,6 +98,7 @@ fn instructions() -> u64 {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn resident() -> u64 {
     // SAFETY: as instructions(); PROC_PIDTASKINFO writes a proc_taskinfo.
     unsafe {

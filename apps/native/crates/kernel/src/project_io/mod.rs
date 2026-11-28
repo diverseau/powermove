@@ -493,10 +493,10 @@ pub fn open_project(path: &Path, options: OpenOptions) -> Result<OpenedProject, 
     // kernel thread forever before the regular-file check below can refuse
     // it. The flag changes nothing for reads of a regular file.
     let file = {
-        use std::os::unix::fs::OpenOptionsExt;
+        use pm_os::fs::OpenOptionsExt;
         std::fs::OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NONBLOCK)
+            .nonblock()
             .open(path)
             .map_err(|e| io_err(path, e))?
     };

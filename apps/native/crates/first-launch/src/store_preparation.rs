@@ -10,12 +10,12 @@ use pm_kernel::{
     library::parse_key,
     persistence::{DiskFormat, LibraryWriter},
 };
+use pm_os::fs::OpenOptionsExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
-    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 
@@ -141,7 +141,7 @@ pub fn prepare_store(
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(parent.join(format!(".{name}.restore.lock")))?;
     lease
         .try_lock_exclusive()

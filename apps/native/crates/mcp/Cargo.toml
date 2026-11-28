@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+pm-os = { path = "../os" }
 pm-agents = { path = "../agents" }
 tempfile = "3"
 pm-glsl = { path = "../../../../engine/crates/pm-glsl" }
@@ -39,3 +40,8 @@ required-features = ["synthetic"]
 [[bin]]
 name = "powermove-mcp"
 path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+# AF_UNIX sockets for the MCP bridge (src/transport.rs).
+uds_windows = "1.1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }

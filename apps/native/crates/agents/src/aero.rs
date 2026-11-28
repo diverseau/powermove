@@ -493,6 +493,13 @@ fn wait_open(
     Err("Aero timed out opening the session.".into())
 }
 
+/// Without a readiness descriptor (Windows), a short sleep between drains.
+#[cfg(not(unix))]
+fn wait_ready(_runtime: &Runtime) {
+    std::thread::sleep(Duration::from_millis(4));
+}
+
+#[cfg(unix)]
 fn wait_ready(runtime: &Runtime) {
     use std::os::fd::AsRawFd;
     let Some(fd) = runtime.ready_fd() else {
@@ -567,7 +574,9 @@ fn drive(
     };
     let registry = tools(request.access);
     let (tx, callbacks) = mpsc::channel();
-    let model_name = options.model.name(request.model.as_deref().unwrap_or("fake/model"));
+    let model_name = options
+        .model
+        .name(request.model.as_deref().unwrap_or("fake/model"));
     let effort = request.effort.as_deref().unwrap_or("");
     let mut runtime = Runtime::create(
         &Config {
@@ -605,7 +614,13 @@ fn drive(
             image_store: false,
         })
         .map_err(err)?;
-    let opened = wait_open(&mut runtime, &options.model, opening, (model_name, effort), deadline)?;
+    let opened = wait_open(
+        &mut runtime,
+        &options.model,
+        opening,
+        (model_name, effort),
+        deadline,
+    )?;
     // A turn the person stopped is never resumed, even when the host went
     // away before the core stored its end.
     let resumable = opened
@@ -931,12 +946,22 @@ fn drive(
         }
         if let Some(fetch) = runtime.fetches.take().map_err(err)? {
             if fetch.purpose == pm_aero_core::Purpose::Catalog {
-                model::catalog(&options.model, remote, fetch.fetch, fetch.url, model_name, effort);
+                model::catalog(
+                    &options.model,
+                    remote,
+                    fetch.fetch,
+                    fetch.url,
+                    model_name,
+                    effort,
+                );
             } else {
                 let model = options.model.clone();
                 let id = fetch.fetch;
                 let url = fetch.url.to_owned();
-                let headers: Vec<_> = fetch.headers().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+                let headers: Vec<_> = fetch
+                    .headers()
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect();
                 let body = fetch.body.to_vec();
                 fetch_workers.retain(|worker: &thread::JoinHandle<()>| !worker.is_finished());
                 fetch_workers.push(thread::spawn(move || {
@@ -1101,7 +1126,8 @@ fn drive(
                     if reason == "cancelled" {
                         "Stopped.".into()
                     } else {
-                        "Aero reached its time limit for one turn. Send a message to continue.".into()
+                        "Aero reached its time limit for one turn. Send a message to continue."
+                            .into()
                     },
                 ));
                 break;

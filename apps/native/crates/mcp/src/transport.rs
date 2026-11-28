@@ -1,11 +1,11 @@
 //! Newline-delimited JSON-RPC stdio and the shipped authenticated IPv4
 //! loopback bridge ({id,method,name,arguments}, discovered by connection.json).
 use crate::{Automation, Error, McpSession, Result, catalog, failure};
+use pm_os::fs::{DirBuilderExt, OpenOptionsExt};
 use serde_json::{Value, json};
-use std::os::unix::{
-    fs::{DirBuilderExt, OpenOptionsExt},
-    net::{UnixListener, UnixStream},
-};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
+// AF_UNIX sockets, which Windows 10 and later have and std does not expose.
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -17,6 +17,8 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 pub(crate) const MAX_LINE: usize = 2 * 1024 * 1024;
 
 /// macOS `sun_path` holds 104 bytes, its terminator included.

@@ -495,8 +495,8 @@ fn read_output(path: &Path) -> io::Result<String> {
     o.read(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        use pm_os::fs::OpenOptionsExt;
+        o.nofollow().nonblock();
     }
     let f = o.open(path)?;
     if !f.metadata()?.is_file() {

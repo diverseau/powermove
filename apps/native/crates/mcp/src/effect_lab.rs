@@ -3,12 +3,8 @@ use crate::{Error, Result, extensions::Stage};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::Read,
-    os::{
-        fd::{AsRawFd, FromRawFd},
-        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
-    },
     path::{Component, Path, PathBuf},
 };
 
@@ -135,24 +131,25 @@ impl Context {
     }
 }
 
-fn read_workspace_image(root: &Path, path: &Path) -> Result<Vec<u8>> {
-    let outside =
-        || Error::invalid("Use a regular image file inside the agent or session workspace.");
-    let relative = if path.is_absolute() {
-        path.strip_prefix(root).map_err(|_| outside())?
-    } else {
-        path
+/// Opens `relative` beneath `root`, each component relative to the last
+/// folder opened and none of them a link.
+#[cfg(unix)]
+fn open_confined(root: &Path, relative: &Path) -> std::io::Result<File> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     };
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
     let mut parts = relative.components().peekable();
-    let mut parent = OpenOptions::new()
+    let mut parent = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
         .open(root)?;
     while let Some(part) = parts.next() {
         let Component::Normal(name) = part else {
-            return Err(outside());
+            return Err(invalid());
         };
-        let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| outside())?;
+        let name = std::ffi::CString::new(name.as_bytes()).map_err(|_| invalid())?;
         let flags = if parts.peek().is_some() {
             libc::O_DIRECTORY
         } else {
@@ -167,11 +164,37 @@ fn read_workspace_image(root: &Path, path: &Path) -> Result<Vec<u8>> {
             )
         };
         if fd < 0 {
-            return Err(outside());
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: openat returned a new owned descriptor.
         parent = unsafe { File::from_raw_fd(fd) };
     }
+    Ok(parent)
+}
+
+#[cfg(windows)]
+fn open_confined(root: &Path, relative: &Path) -> std::io::Result<File> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let mut parts = relative.components().peekable();
+    let mut parent = pm_os::beneath::open_dir(root)?;
+    while let Some(part) = parts.next() {
+        let Component::Normal(name) = part else {
+            return Err(invalid());
+        };
+        parent = pm_os::beneath::open_beneath(&parent, name, parts.peek().is_some(), false)?;
+    }
+    Ok(parent)
+}
+
+fn read_workspace_image(root: &Path, path: &Path) -> Result<Vec<u8>> {
+    let outside =
+        || Error::invalid("Use a regular image file inside the agent or session workspace.");
+    let relative = if path.is_absolute() {
+        path.strip_prefix(root).map_err(|_| outside())?
+    } else {
+        path
+    };
+    let parent = open_confined(root, relative).map_err(|_| outside())?;
     const MAX_BYTES: u64 = 32 * 1024 * 1024;
     let metadata = parent.metadata()?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {

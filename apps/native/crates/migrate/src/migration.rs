@@ -13,6 +13,7 @@ use crate::{
 };
 use anyhow::{Context, ensure};
 use fs2::FileExt;
+use pm_os::fs::OpenOptionsExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -20,7 +21,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -257,7 +257,7 @@ pub fn migrate_many_with_disk(
             );
         }
     }
-    fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+    pm_os::fs::set_mode(root, 0o700)?;
     check_space(root, 0)?;
     // Serialization is per destination; source is never locked or opened by a
     // database engine. TR/native must also hold the app's library lock.
@@ -267,7 +267,7 @@ pub fn migrate_many_with_disk(
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(root.join("migration.lock"))?;
     lock.try_lock_exclusive()
         .context("migration already running")?;
@@ -777,7 +777,7 @@ fn import_empty(root: &Path, key: &str, mime: &str, revision: Option<&str>) -> R
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(&part)?;
     f.sync_all()?;
     drop(f);
@@ -838,7 +838,7 @@ pub(crate) fn import_file(
             "copied object BLAKE3 mismatch"
         );
         fs::create_dir_all(target.parent().unwrap())?;
-        fs::set_permissions(&temp, fs::Permissions::from_mode(0o400))?;
+        pm_os::fs::set_mode(&temp, 0o400)?;
         fs::rename(&temp, &target)?;
         File::open(target.parent().unwrap())?.sync_all()?;
     }

@@ -1182,11 +1182,9 @@ fn merge(own: &mut Vec<Value>, added: Vec<Value>) {
 
 /// Keeps the stage's baseline beside it, owner-only, replaced atomically.
 fn save_stage(path: &Path, stage: &Stage) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let parent = path.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))?;
+    pm_os::fs::set_file_mode(file.as_file(), 0o600)?;
     serde_json::to_writer(
         &mut file,
         &SavedStage {

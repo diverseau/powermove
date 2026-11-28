@@ -23,7 +23,6 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -129,8 +128,7 @@ impl SessionFolder {
             OpenOptions::new().truncate(false).write(true),
             &dir.join("writer.lock"),
         )?;
-        // SAFETY: a valid descriptor; flock has no other preconditions.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if pm_os::fs::try_lock(&lock).is_err() {
             return Err(StoreError::Fenced);
         }
         let scan = scan(dir).map_err(|error| match error.kind() {
@@ -532,18 +530,13 @@ impl JournalWriter {
 
 /// Makes `dir` (and its parents) and leaves it readable by its owner only.
 fn private_dir(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    pm_os::fs::create_private_dir(dir)
 }
 
 /// Opens or creates `path` readable by its owner only.
 fn private_file(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use pm_os::fs::OpenOptionsExt;
     let file = options.create(true).mode(0o600).open(path)?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    pm_os::fs::set_file_mode(&file, 0o600)?;
     Ok(file)
 }

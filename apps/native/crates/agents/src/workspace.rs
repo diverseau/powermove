@@ -448,7 +448,35 @@ fn integer(v: &Value, key: &str, default: u64, min: u64, max: u64) -> io::Result
     };
     Ok(n.clamp(min, max))
 }
+/// Lists an already-opened directory handle without re-resolving its path.
+#[cfg(windows)]
+fn list_dir(file: &File) -> io::Result<Vec<(String, bool)>> {
+    pm_os::beneath::list_dir(file)
+}
+/// Every ancestor is opened relative to an owned directory handle, as on Unix.
+#[cfg(windows)]
+pub(crate) fn open_relative(
+    root: &Path,
+    relative: &Path,
+    directory: bool,
+    create: bool,
+) -> io::Result<File> {
+    let mut current = pm_os::beneath::open_dir(root)?;
+    let parts = relative
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect::<Vec<_>>();
+    for (i, part) in parts.iter().enumerate() {
+        let Component::Normal(part) = part else {
+            return Err(error("Invalid workspace path"));
+        };
+        let is_dir = i + 1 < parts.len() || directory;
+        current = pm_os::beneath::open_beneath(&current, part, is_dir, create && is_dir)?;
+    }
+    Ok(current)
+}
 /// Lists an already-opened directory descriptor without re-resolving its path.
+#[cfg(unix)]
 fn list_dir(file: &File) -> io::Result<Vec<(String, bool)>> {
     use std::os::fd::AsRawFd;
     #[cfg(target_os = "linux")]
@@ -499,6 +527,7 @@ fn list_dir(file: &File) -> io::Result<Vec<(String, bool)>> {
 }
 /// Every ancestor is opened relative to an owned directory descriptor. A rename
 /// or symlink swap cannot redirect later operations outside that directory.
+#[cfg(unix)]
 pub(crate) fn open_relative(
     root: &Path,
     relative: &Path,

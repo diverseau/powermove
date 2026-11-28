@@ -3,9 +3,8 @@
 //! returns `source changed`; the caller retries or waits for Electron to quit.
 use crate::Result;
 use anyhow::{Context, ensure};
+use pm_os::fs::OpenOptionsExt;
 use serde::{Deserialize, Serialize};
-#[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -126,7 +125,7 @@ impl Snapshot {
         )?;
         fs::create_dir(&target)?;
         #[cfg(unix)]
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
+        pm_os::fs::set_mode(&target, 0o700)?;
         // On failure retain this attempt for inspection/recovery (N4). A failed
         // capture has no valid snapshot.json and cannot be opened as complete.
         (|| {
@@ -333,7 +332,7 @@ impl Snapshot {
             return Ok(None);
         };
         let path = root.join(relative);
-        let unchanged = fs::symlink_metadata(&path).is_ok_and(|m| {
+        let unchanged = pm_os::fs::lstat(&path).is_ok_and(|m| {
             m.is_file()
                 && m.len() == stamp.size
                 && m.ino() == stamp.inode
@@ -383,7 +382,7 @@ impl Snapshot {
             .get(1)
             .context("missing captured blob root")?
             .join(relative);
-        let stamp = |m: std::fs::Metadata| -> Result<Stamp> {
+        let stamp = |m: pm_os::fs::Stat| -> Result<Stamp> {
             Ok(Stamp {
                 size: m.len(),
                 modified: m
@@ -406,7 +405,7 @@ impl Snapshot {
         .context("disk_floor: deferred payload reserve required")?;
         let before = open_regular(&source)?;
         ensure!(
-            &stamp(before.metadata()?)? == expected,
+            &stamp(pm_os::fs::fstat(&before)?)? == expected,
             "deferred blob source changed since snapshot"
         );
         ensure!(
@@ -421,7 +420,7 @@ impl Snapshot {
                 BlobCopy::CloneAll { min_free },
             )?;
             ensure!(
-                &stamp(open_regular(&source)?.metadata()?)? == expected,
+                &stamp(pm_os::fs::fstat(&open_regular(&source)?)?)? == expected,
                 "deferred blob source changed during copy"
             );
             ensure!(
@@ -486,7 +485,7 @@ fn inventory(root: &Path, recursive: bool) -> Result<BTreeMap<PathBuf, Stamp>> {
         for entry in fs::read_dir(path)? {
             let entry = entry?;
             let p = entry.path();
-            let m = fs::symlink_metadata(&p)?;
+            let m = pm_os::fs::lstat(&p)?;
             ensure!(!m.file_type().is_symlink(), "symlink in snapshot source");
             if m.is_dir() {
                 if recurse {
@@ -529,7 +528,10 @@ fn inventory(root: &Path, recursive: bool) -> Result<BTreeMap<PathBuf, Stamp>> {
 pub fn clone_volume(source: &Path, destination: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        use std::{
+            ffi::CString,
+            os::unix::{ffi::OsStrExt, fs::MetadataExt},
+        };
         let Some(destination) = destination.ancestors().find(|p| p.exists()) else {
             return false;
         };
@@ -579,10 +581,7 @@ pub(crate) fn open_regular(path: &Path) -> Result<File> {
         // Check before opening or clonefile: either can hydrate cloud data.
         require_local_flags(fs::symlink_metadata(path)?.st_flags())?;
     }
-    let f = crate::source_access::open(
-        path,
-        OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW),
-    )?;
+    let f = crate::source_access::open(path, OpenOptions::new().read(true).nofollow())?;
     ensure!(f.metadata()?.is_file(), "not a regular file");
     Ok(f)
 }
@@ -706,11 +705,9 @@ fn atomic_json_sync(path: &Path, value: &impl Serialize, full: bool) -> Result<(
         if full {
             file.sync_all()?;
         } else {
-            use std::os::fd::AsRawFd;
-            // SAFETY: live borrowed descriptor, flushed before the final barrier.
-            if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
+            // The data alone (`fsync`, not macOS' F_FULLFSYNC), flushed before
+            // the final barrier.
+            file.sync_data()?;
         }
         Ok(())
     };
@@ -722,7 +719,7 @@ fn atomic_json_sync(path: &Path, value: &impl Serialize, full: bool) -> Result<(
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(&tmp)?;
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;

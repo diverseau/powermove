@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+pm-os = { path = "../os" }
 anyhow = "1"
 aes = "0.8"
 base64 = "0.22"

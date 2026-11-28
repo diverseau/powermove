@@ -18,7 +18,18 @@ References inspected: Frame's excluded vendor workspace/path overrides
 https://github.com/luciascarlet/gpui-glass-demo. The latter uses custom WGPU glass;
 we use AppKit materials per the native composition contract, with no shader code copied.
 
-Pruned unused crates: gpui_ce_fonts, gpui_elements, gpui_linux, gpui_path, gpui_platform, gpui_tokio, gpui_web, gpui_wgpu, gpui_windows, gpui_zed_util.
+Pruned unused crates: gpui_ce_fonts, gpui_elements, gpui_linux, gpui_path, gpui_platform, gpui_tokio, gpui_web, gpui_wgpu, gpui_zed_util.
+
+### Windows (P-WINDOWS)
+
+`crates/gpui_windows` is restored from the same pinned commit for the Windows
+port (DirectX 11 renderer, DirectWrite text through gpui_ce_parley, Win32
+windows). Changes from upstream: the `gpui_ce_fonts` dev-dependency is dropped
+(that crate stays pruned); `ScrollWheelEvent` construction sets Powermove's
+`is_momentum` (false: Windows reports inertia through DirectManipulation as
+ordinary deltas); `CursorStyle::Move` maps to `IDC_SIZEALL` (Split, Rotate and
+the zooms have no system cursor and show the arrow until they get their own);
+`examples/hello.rs` opens a window as a smoke test of the backend.
 
 ## Powermove patches (S2)
 

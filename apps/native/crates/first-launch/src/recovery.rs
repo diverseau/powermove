@@ -4,9 +4,9 @@
 use crate::{Checkpoint, disk};
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
+use pm_os::fs::{MetadataExt, OpenOptionsExt};
 use std::{
     fs::{self, File, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
 };
 
@@ -41,9 +41,7 @@ pub fn restore_checkpoint(
     let parent = destination.parent().context("restore needs a parent")?;
     let parent_meta = fs::symlink_metadata(parent)?;
     ensure!(
-        parent_meta.is_dir()
-            && parent_meta.uid() == unsafe { libc::geteuid() }
-            && parent_meta.mode() & 0o077 == 0,
+        parent_meta.is_dir() && pm_os::fs::owned_privately(&parent_meta),
         "restore parent must be an existing private directory owned by this user"
     );
     let name = destination
@@ -57,7 +55,7 @@ pub fn restore_checkpoint(
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(parent.join(format!(".{name}.checkpoint-restore.lock")))?;
     lease
         .try_lock_exclusive()

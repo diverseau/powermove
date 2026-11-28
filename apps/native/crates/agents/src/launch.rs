@@ -7,11 +7,11 @@ use crate::{
     runtime::{self, Runtime},
     transport::{self, Action, Handle, Machine, ProcessSpec},
 };
+use pm_os::fs::{DirBuilderExt, PermissionsExt};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -323,15 +323,13 @@ struct FileLock {
 }
 impl FileLock {
     fn take(path: &Path) -> Result<Self, String> {
-        use std::os::fd::AsRawFd as _;
         let file = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .map_err(|e| e.to_string())?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        // SAFETY: flock on a descriptor this lock owns.
-        while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        while pm_os::fs::try_lock(&file).is_err() {
             if std::time::Instant::now() >= deadline {
                 return Err("Codex's credential store is busy. Try again.".into());
             }
@@ -357,10 +355,10 @@ fn private_store(config: &Path) -> std::io::Result<()> {
     if next != current {
         let part = config.with_extension("toml.powermove-part");
         fs::write(&part, next)?;
-        fs::set_permissions(&part, fs::Permissions::from_mode(0o600))?;
+        pm_os::fs::set_mode(&part, 0o600)?;
         fs::rename(&part, config)?;
     }
-    fs::set_permissions(config, fs::Permissions::from_mode(0o600))
+    pm_os::fs::set_mode(config, 0o600)
 }
 fn executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -437,7 +435,9 @@ pub fn launch(environment: &Environment, mut request: Request) -> Result<Handle,
     let token = grant.token().to_owned();
     if request.provider == Provider::Aero {
         use sha2::{Digest, Sha256};
-        let crate::aero::Launcher(open) = environment.aero.clone()
+        let crate::aero::Launcher(open) = environment
+            .aero
+            .clone()
             .ok_or("Aero's development switch is off.")?;
         let project = request
             .project
@@ -637,9 +637,13 @@ fn codex_app(
         env: env.codex_vars()?,
     };
     let mut config = editor_config(&command, &args, &env.composition_tools);
-    let servers = config["mcp_servers"].as_object_mut().expect("editor server map");
+    let servers = config["mcp_servers"]
+        .as_object_mut()
+        .expect("editor server map");
     for (name, server) in &user_mcp.servers {
-        servers.entry(name.clone()).or_insert_with(|| server.clone());
+        servers
+            .entry(name.clone())
+            .or_insert_with(|| server.clone());
     }
     let run = codex::Run {
         id: request.run,
@@ -888,7 +892,7 @@ mod exec_reply_tests {
         let executable = resources.join("codex/bin/codex");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(&executable, "#!/usr/bin/python3\nimport json\nfor value in [{'type':'thread.started','thread_id':'synthetic'}, {'type':'turn.started'}, {'type':'item.completed','item':{'id':'answer','type':'agent_message','text':'New answer'}}]:\n print(json.dumps(value), flush=True)\n").unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        pm_os::fs::set_mode(&executable, 0o700).unwrap();
         let environment = Environment {
             profile: directory.clone(),
             resources: Some(resources),

@@ -6,6 +6,7 @@ members = [
   "./crates/gpui_ce_parley/",
   "./crates/gpui_macos/",
   "./crates/gpui_apple/",
+  "./crates/gpui_windows/",
   "./crates/gpui_macros/",
   "./crates/gpui_shared_string/",
   "./crates/gpui_collections/",
@@ -232,6 +233,7 @@ gpui = { path = "./crates/gpui/", version = "0.2.2", package = "gpui-ce", defaul
 gpui_render = { path = "./crates/gpui_render/", version = "0.1.0", package = "gpui_ce_render" }
 gpui_macos = { path = "./crates/gpui_macos/", version = "0.1.0", package = "gpui_ce_macos" }
 gpui_apple = { path = "./crates/gpui_apple/", version = "0.1.0", package = "gpui_ce_apple" }
+gpui_windows = { path = "./crates/gpui_windows/", version = "0.1.0", package = "gpui_ce_windows" }
 gpui_parley = { path = "./crates/gpui_ce_parley/", version = "0.1.0", package = "gpui_ce_parley", default-features = false }
 
 

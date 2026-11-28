@@ -1497,7 +1497,7 @@ pub(super) fn head_held_back(path: &Path) -> bool {
 /// [`head_held_back`] for an open file. No project file of any format
 /// begins with a zero byte.
 pub(super) fn file_head_held_back(file: &File) -> bool {
-    use std::os::unix::fs::FileExt;
+    use pm_os::fs::FileExt;
     let mut head = [0u8; HELD_BACK];
     read_retry(|| file.read_at(&mut head, 0))
         .is_ok_and(|n| n > 0 && head[..n].iter().all(|b| *b == 0))

@@ -2,12 +2,12 @@
 use crate::{Config, State, checkpoint::Checkpoint, disk, extension_import};
 use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
+use pm_os::fs::OpenOptionsExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs::{self, OpenOptions},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -278,7 +278,7 @@ pub fn run(
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(native.join("first-launch.lock"))?;
     lock.try_lock_exclusive()
         .context("Another extension import is running")?;

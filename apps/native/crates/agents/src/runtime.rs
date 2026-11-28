@@ -118,7 +118,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     o.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt;
+        use pm_os::fs::OpenOptionsExt;
         o.mode(0o600);
     }
     let mut file = o.open(&temporary)?;
@@ -144,8 +144,8 @@ pub(crate) fn real_dir(path: &Path) -> io::Result<()> {
             fs::create_dir(path)?;
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+                use pm_os::fs::PermissionsExt;
+                pm_os::fs::set_mode(path, 0o700)?;
             }
             Ok(())
         }
@@ -264,8 +264,8 @@ pub fn install(
     let binary = target.join("bin").join(pin.provider.name());
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
+        use pm_os::fs::PermissionsExt;
+        pm_os::fs::set_mode(&binary, 0o755)?;
     }
     let observed = probe.version(&binary)?;
     if !observed.split_whitespace().any(|v| v == pin.version) {
@@ -276,7 +276,10 @@ pub fn install(
         app_version: app_version.into(),
         integrity: Some(pin.integrity.clone()),
     };
-    atomic_write(&target.join("installed.json"), &serde_json::to_vec(&installed)?)?;
+    atomic_write(
+        &target.join("installed.json"),
+        &serde_json::to_vec(&installed)?,
+    )?;
     sync_tree(&target)?;
     #[cfg(unix)]
     {
@@ -355,7 +358,10 @@ pub fn prune_inactive(root: &Path, provider: Runtime) -> io::Result<usize> {
             continue;
         }
         let path = entry.path();
-        if active.as_ref().is_some_and(|a| fs::canonicalize(&path).ok().as_ref() == Some(a)) {
+        if active
+            .as_ref()
+            .is_some_and(|a| fs::canonicalize(&path).ok().as_ref() == Some(a))
+        {
             continue;
         }
         if entry.file_type()?.is_dir() && fs::remove_dir_all(&path).is_ok() {
@@ -370,9 +376,9 @@ fn exclude_from_backup(path: &Path) {
     use std::os::unix::ffi::OsStrExt;
     // Standard macOS `NSURLIsExcludedFromBackupKey` binary plist ("com.apple.backupd").
     const EXCLUDE_PLIST: [u8; 61] = [
-        98, 112, 108, 105, 115, 116, 48, 48, 95, 16, 17, 99, 111, 109, 46, 97, 112, 112, 108,
-        101, 46, 98, 97, 99, 107, 117, 112, 100, 8, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0,
-        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28,
+        98, 112, 108, 105, 115, 116, 48, 48, 95, 16, 17, 99, 111, 109, 46, 97, 112, 112, 108, 101,
+        46, 98, 97, 99, 107, 117, 112, 100, 8, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28,
     ];
     let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
         return;
@@ -488,7 +494,7 @@ fn extract(archive: &Path, target: &Path, pin: &Pin) -> io::Result<()> {
                 file.sync_all()?;
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::PermissionsExt;
+                    use pm_os::fs::PermissionsExt;
                     let mode = u32::from_str_radix(field(100..108).trim_matches([' ', '\0']), 8)
                         .map_err(|_| error("Invalid tar mode"))?;
                     fs::set_permissions(

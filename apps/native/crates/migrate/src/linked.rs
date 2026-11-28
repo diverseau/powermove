@@ -108,7 +108,7 @@ pub fn adopt_linked(
     mut progress: impl FnMut(u64, u64) -> Result<()>,
 ) -> Result<AdoptReport> {
     use fs2::FileExt;
-    use std::os::unix::fs::OpenOptionsExt;
+    use pm_os::fs::OpenOptionsExt;
     prepare_root(media_root)?;
     let lock = fs::OpenOptions::new()
         .read(true)
@@ -116,7 +116,7 @@ pub fn adopt_linked(
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(media_root.join("migration.lock"))?;
     lock.try_lock_exclusive()
         .context("migration already running")?;
@@ -202,8 +202,8 @@ fn make_key(
     sha256: Option<String>,
 ) -> KeyRecord {
     // This is a metadata identity, never a claim that a payload was hashed.
-    use std::os::unix::fs::MetadataExt;
-    let identity = fs::symlink_metadata(&path)
+    use pm_os::fs::MetadataExt;
+    let identity = pm_os::fs::lstat(&path)
         .ok()
         .map(|m| (m.dev(), m.ino(), m.mtime(), m.mtime_nsec(), m.len()));
     let hash = blake3::hash(format!("{path:?}:{identity:?}:{sha256:?}").as_bytes())
@@ -231,7 +231,7 @@ pub fn link_many_with_disk(
     mut hook: impl FnMut(Checkpoint) -> Result<()>,
 ) -> Result<Pass> {
     use fs2::FileExt;
-    use std::os::unix::fs::OpenOptionsExt;
+    use pm_os::fs::OpenOptionsExt;
     ensure!(
         batches
             .iter()
@@ -248,7 +248,7 @@ pub fn link_many_with_disk(
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(root.join("migration.lock"))?;
     lock.try_lock_exclusive()?;
     let mut available = BTreeMap::new();
@@ -537,7 +537,7 @@ mod tests {
         let source = base.join("original.bin");
         fs::write(&source, b"synthetic payload").unwrap();
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&source, fs::Permissions::from_mode(0o640)).unwrap();
+        pm_os::fs::set_mode(&source, 0o640).unwrap();
         let root = base.join("media");
         fs::create_dir_all(root.join("keys")).unwrap();
         let key = make_key("item", source.clone(), 17, "video/mp4", Some("v1"), None);

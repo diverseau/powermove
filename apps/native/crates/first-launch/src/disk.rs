@@ -1,10 +1,10 @@
 //! Private, durable migration files. Never opens a source for writing.
 use anyhow::{Context, Result, ensure};
+use pm_os::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -61,7 +61,7 @@ pub fn private_dir(path: &Path) -> Result<()> {
         !fs::symlink_metadata(path)?.file_type().is_symlink(),
         "symlink destination"
     );
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    pm_os::fs::set_mode(path, 0o700)?;
     Ok(())
 }
 pub fn regular(path: &Path) -> Result<File> {
@@ -75,10 +75,7 @@ pub fn regular(path: &Path) -> Result<File> {
             "source is a dataless file; explicit source availability is required"
         );
     }
-    let f = pm_native_migrate::source_access::open(
-        path,
-        OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW),
-    )?;
+    let f = pm_native_migrate::source_access::open(path, OpenOptions::new().read(true).nofollow())?;
     ensure!(f.metadata()?.is_file(), "expected a regular file");
     Ok(f)
 }
@@ -123,7 +120,7 @@ pub fn bytes(path: &Path, value: &[u8]) -> Result<()> {
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .nofollow()
         .open(&tmp)?;
     f.write_all(value)?;
     f.sync_all()?;
@@ -179,9 +176,9 @@ fn walk_with(
         links: Links,
     ) -> Result<()> {
         let m = if links == Links::Skip && p == base {
-            fs::metadata(p)?
+            pm_os::fs::stat(p)?
         } else {
-            fs::symlink_metadata(p)?
+            pm_os::fs::lstat(p)?
         };
         if m.file_type().is_symlink() {
             ensure!(
@@ -234,11 +231,8 @@ pub(crate) fn copy_staged(source: &Path, target: &Path) -> Result<FileEntry> {
     copy_with_sync(source, target, false)
 }
 pub(crate) fn sync_staged(file: &File) -> Result<()> {
-    use std::os::fd::AsRawFd;
-    // SAFETY: the descriptor is live and borrowed for this filesystem flush.
-    if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    // The data alone (`fsync`, not macOS' F_FULLFSYNC).
+    file.sync_data()?;
     Ok(())
 }
 fn copy_with_sync(source: &Path, target: &Path, full: bool) -> Result<FileEntry> {
@@ -283,7 +277,7 @@ fn copy_with_sync(source: &Path, target: &Path, full: bool) -> Result<FileEntry>
         sync(&output)?;
     }
     let mode = fs::metadata(source)?.permissions().mode() & 0o777;
-    fs::set_permissions(target, fs::Permissions::from_mode(mode & 0o700))?;
+    pm_os::fs::set_mode(target, mode & 0o700)?;
     sync(&File::open(target)?)?;
     ensure!(
         hash(target)? == (expected.clone(), size),

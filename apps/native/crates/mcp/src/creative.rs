@@ -374,21 +374,33 @@ pub(crate) mod bounded_fs {
         Ok(found)
     }
 }
-#[cfg(not(unix))]
+/// Windows: the same descriptor-confined walk, by folder handle.
+#[cfg(windows)]
 pub(crate) mod bounded_fs {
     use super::Entry;
     use std::{fs::File, io, path::Path};
-    pub(super) fn open(_: &Path, _: bool) -> io::Result<File> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "creative source reads require native Unix descriptors",
-        ))
+    pub(crate) fn open(path: &Path, directory: bool) -> io::Result<File> {
+        pm_os::beneath::open_path(path, directory)
     }
-    pub(super) fn entries(_: &Path) -> io::Result<Vec<Entry>> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "creative inventory requires native Unix descriptors",
-        ))
+    pub(super) fn entries(path: &Path) -> io::Result<Vec<Entry>> {
+        entries_with_budget(path, 65_536)
+    }
+    pub(super) fn entries_with_budget(path: &Path, budget: usize) -> io::Result<Vec<Entry>> {
+        let found = pm_os::beneath::entries(&open(path, true)?)?;
+        if found.len() > budget {
+            return Err(io::Error::other(
+                "Creative inventory directory exceeds the entry budget",
+            ));
+        }
+        Ok(found
+            .into_iter()
+            .map(|e| Entry {
+                name: e.name,
+                file: e.file,
+                directory: e.directory,
+                bytes: e.bytes,
+            })
+            .collect())
     }
 }
 fn versions(root: &Path) -> Result<Vec<String>> {

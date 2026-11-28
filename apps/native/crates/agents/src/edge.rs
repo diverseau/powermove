@@ -117,15 +117,13 @@ impl FakeKeychain {
         format!("{service}\t{account}")
     }
     fn with<T>(&self, change: impl FnOnce(&mut Items) -> (T, bool)) -> Result<T, String> {
-        use std::os::fd::AsRawFd as _;
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.0.with_extension("json.lock"))
             .map_err(|e| e.to_string())?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        // SAFETY: flock on a descriptor this function owns.
-        while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        while pm_os::fs::try_lock(&lock).is_err() {
             if std::time::Instant::now() >= deadline {
                 return Err("The fake keychain is busy.".into());
             }
@@ -307,7 +305,10 @@ impl Net for Loopback {
             .write_all(head.as_bytes())
             .and_then(|()| stream.write_all(request.body))
             .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
+        #[cfg(not(unix))]
+        let probe = stream.try_clone().map_err(|e| e.to_string())?;
         let mut reader = BufReader::new(stream);
         // A held answer must not outlast a stop (a sign-out, a cancelled turn).
         let ready = |reader: &BufReader<TcpStream>| -> Result<(), String> {
@@ -315,14 +316,35 @@ impl Net for Loopback {
                 if stop.load(Ordering::Acquire) {
                     return Err("Stopped.".into());
                 }
-                let mut poll = libc::pollfd {
-                    fd,
-                    events: libc::POLLIN,
-                    revents: 0,
-                };
-                // SAFETY: one pollfd for a descriptor this function owns.
-                if unsafe { libc::poll(&mut poll, 1, 100) } != 0 {
-                    break;
+                #[cfg(unix)]
+                {
+                    let mut poll = libc::pollfd {
+                        fd,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: one pollfd for a descriptor this function owns.
+                    if unsafe { libc::poll(&mut poll, 1, 100) } != 0 {
+                        break;
+                    }
+                }
+                // Without poll: a peek that gives up after 100 ms (the
+                // timeout is the socket's, so it is cleared again after).
+                #[cfg(not(unix))]
+                {
+                    probe
+                        .set_read_timeout(Some(std::time::Duration::from_millis(100)))
+                        .map_err(|e| e.to_string())?;
+                    let peeked = probe.peek(&mut [0u8; 1]);
+                    let _ = probe.set_read_timeout(None);
+                    match peeked {
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) => {}
+                        _ => break,
+                    }
                 }
             }
             Ok(())

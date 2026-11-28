@@ -13,6 +13,7 @@ build = "build.rs"
 require-core = []
 
 [dependencies]
+pm-os = { path = "../os" }
 libc = "0.2"
 sha2 = "0.10"
 serde_json = "1"

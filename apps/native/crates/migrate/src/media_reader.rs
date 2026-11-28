@@ -8,8 +8,8 @@ use std::{
 };
 
 type Identity = (u64, u64, u64, i64, i64, i64, i64, u32);
-fn identity(m: &std::fs::Metadata) -> Identity {
-    use std::os::unix::fs::MetadataExt;
+fn identity(m: &pm_os::fs::Stat) -> Identity {
+    use pm_os::fs::MetadataExt;
     #[cfg(target_os = "macos")]
     let flags = {
         use std::os::macos::fs::MetadataExt;
@@ -71,10 +71,10 @@ impl FileMedia {
             .as_ref()
             .or(r.source_path.as_ref())
             .ok_or_else(|| anyhow!("Missing payload"))?;
-        let before = identity(&std::fs::symlink_metadata(path)?);
+        let before = identity(&pm_os::fs::lstat(path)?);
         let mut cache = self.verified.borrow_mut();
         if cache.get(key).is_some_and(|(stamp, file)| {
-            *stamp != before || file.metadata().map_or(true, |m| identity(&m) != before)
+            *stamp != before || pm_os::fs::fstat(file).map_or(true, |m| identity(&m) != before)
         }) {
             cache.remove(key);
         }
@@ -89,8 +89,8 @@ impl FileMedia {
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = vec![0; length];
         file.read_exact(&mut bytes)?;
-        if before != identity(&file.metadata()?)
-            || before != identity(&std::fs::symlink_metadata(path)?)
+        if before != identity(&pm_os::fs::fstat(file)?)
+            || before != identity(&pm_os::fs::lstat(path)?)
         {
             cache.remove(key);
             bail!("Media changed during range read");

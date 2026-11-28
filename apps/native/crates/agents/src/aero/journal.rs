@@ -2,11 +2,11 @@
 //! folder): each prompt and steer before the core takes it (the open sets
 //! inputs_durable), and the project context the next turn's delta is
 //! measured against.
+use pm_os::fs::OpenOptionsExt;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
