@@ -3481,6 +3481,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lzfse_rust"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5edeac3ec657925dececc672bdd58fa2212291886ddcb3e08aa46924c78340c6"
+
+[[package]]
 name = "mach2"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5448,6 +5454,7 @@ dependencies = [
  "foreign-types",
  "half",
  "libc",
+ "lzfse_rust",
  "metal",
  "mimalloc",
  "objc2 0.6.5",

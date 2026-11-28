@@ -54,6 +54,7 @@ core-graphics-types = "0.2"
 block = "0.1"
 
 [target.'cfg(windows)'.dependencies]
+lzfse_rust = "0.2.1"
 pm-os = { path = "../os" }
 windows = { version = "0.62", features = [
     "Win32_Devices_Display",

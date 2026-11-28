@@ -105,6 +105,19 @@ pub fn enabled() -> bool {
 }
 
 /// This thread's CPU time in milliseconds.
+#[cfg(windows)]
+pub fn thread_cpu_ms() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: writes the locals for this thread.
+    let _ = unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let ms = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 10_000.;
+    ms(kernel) + ms(user)
+}
+/// This thread's CPU time in milliseconds.
+#[cfg(not(windows))]
 pub fn thread_cpu_ms() -> f64 {
     unsafe extern "C" {
         fn clock_gettime_nsec_np(clock: u32) -> u64;

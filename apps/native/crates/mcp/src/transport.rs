@@ -122,6 +122,11 @@ fn descriptor_lock(directory: &Path) -> std::io::Result<std::fs::File> {
     Ok(lock)
 }
 
+#[cfg(windows)]
+fn pid_is_dead(pid: i32) -> bool {
+    !pm_os::process::pid_alive(pid as u32)
+}
+#[cfg(not(windows))]
 fn pid_is_dead(pid: i32) -> bool {
     unsafe extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;

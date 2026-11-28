@@ -2915,6 +2915,14 @@ fn resume(v: &mut View, now: f64) {
 /// An autorelease pool for one pass of a long-lived thread's loop, popped when
 /// the pass ends however it ends (`continue`, `break`).
 struct LoopPool(*mut std::ffi::c_void);
+/// Windows has no autorelease pools: a pass holds nothing to drain.
+#[cfg(windows)]
+impl LoopPool {
+    fn push() -> Self {
+        Self(std::ptr::null_mut())
+    }
+}
+#[cfg(not(windows))]
 impl LoopPool {
     fn push() -> Self {
         unsafe extern "C" {
@@ -2925,6 +2933,7 @@ impl LoopPool {
         Self(unsafe { objc_autoreleasePoolPush() })
     }
 }
+#[cfg(not(windows))]
 impl Drop for LoopPool {
     fn drop(&mut self) {
         unsafe extern "C" {

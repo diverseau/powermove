@@ -19,6 +19,7 @@ const LZFSE: i32 = 0x801;
 /// Stripes coded or decoded at once.
 const THREADS: usize = 4;
 
+#[cfg(target_os = "macos")]
 #[link(name = "compression")]
 unsafe extern "C" {
     fn compression_encode_buffer(
@@ -37,6 +38,51 @@ unsafe extern "C" {
         scratch: *mut std::ffi::c_void,
         algorithm: i32,
     ) -> usize;
+}
+
+/// LZFSE off macOS: the pure-Rust coder of the same format, behind the
+/// Compression framework's two calls (bytes written, 0 when `dst` cannot
+/// hold the result or `src` does not decode).
+#[cfg(not(target_os = "macos"))]
+unsafe fn compression_encode_buffer(
+    dst: *mut u8,
+    dst_size: usize,
+    src: *const u8,
+    src_size: usize,
+    _scratch: *mut std::ffi::c_void,
+    _algorithm: i32,
+) -> usize {
+    // SAFETY: the caller passes buffers valid for the sizes given.
+    let src = unsafe { std::slice::from_raw_parts(src, src_size) };
+    let mut out = Vec::with_capacity(dst_size);
+    match lzfse_rust::encode_bytes(src, &mut out) {
+        Ok(_) if out.len() <= dst_size => {
+            unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), dst, out.len()) };
+            out.len()
+        }
+        _ => 0,
+    }
+}
+#[cfg(not(target_os = "macos"))]
+unsafe fn compression_decode_buffer(
+    dst: *mut u8,
+    dst_size: usize,
+    src: *const u8,
+    src_size: usize,
+    _scratch: *mut std::ffi::c_void,
+    _algorithm: i32,
+) -> usize {
+    // SAFETY: the caller passes buffers valid for the sizes given.
+    let src = unsafe { std::slice::from_raw_parts(src, src_size) };
+    let mut out = Vec::with_capacity(dst_size);
+    match lzfse_rust::decode_bytes(src, &mut out) {
+        Ok(_) => {
+            let n = out.len().min(dst_size);
+            unsafe { std::ptr::copy_nonoverlapping(out.as_ptr(), dst, n) };
+            n
+        }
+        Err(_) => 0,
+    }
 }
 
 /// Bytes of one value (a half float).
