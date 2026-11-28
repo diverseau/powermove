@@ -733,7 +733,34 @@ impl Host {
         y: f32,
         completion: Option<String>,
     ) {
-        self.chrome.borrow_mut().menu = Some((items.to_vec(), x, y, completion));
+        let sender = self.sender.clone();
+        let send = move |name: String| {
+            let _ = sender.try_send(Command {
+                name,
+                args: vec![],
+                token: None,
+            });
+        };
+        let Some(parent) = self.window.handle().filter(|_| !items.is_empty()) else {
+            if let Some(name) = completion {
+                send(name);
+            }
+            return;
+        };
+        let (rows, flat) = crate::popup_menu::from_entries(items);
+        crate::popup_menu::show(
+            parent,
+            rows,
+            crate::popup_menu::Anchor::Point(gpui::point(gpui::px(x), gpui::px(y))),
+            move |choice, _| {
+                if let Some(entry) = choice.and_then(|i| flat.get(i)) {
+                    send(entry.command.clone());
+                }
+                if let Some(name) = completion {
+                    send(name);
+                }
+            },
+        );
     }
     pub fn prompt_workspace_name(&self, _workspace: &str) {
         not_yet("Save Workspace");

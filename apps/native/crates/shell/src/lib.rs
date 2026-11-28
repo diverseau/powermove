@@ -134,6 +134,9 @@ mod regression_dock_scroll;
 #[cfg(windows)]
 #[path = "windows/sheet.rs"]
 pub mod sheet;
+#[cfg(windows)]
+#[path = "windows/popup_menu.rs"]
+pub mod popup_menu;
 #[cfg(target_os = "macos")]
 pub mod stage;
 #[cfg(target_os = "macos")]

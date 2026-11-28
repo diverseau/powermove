@@ -1,18 +1,24 @@
 //! System menus for native surface controls. Tracking runs on a deferred main
 //! turn; its result is enqueued back to the worker, never a synchronous JS call.
 use gpui::{App, Window};
+#[cfg(target_os = "macos")]
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
     runtime::AnyObject, sel,
 };
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSMenu, NSMenuItem, NSView};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 use serde_json::Value;
+#[cfg(target_os = "macos")]
 use std::cell::Cell;
+#[cfg(target_os = "macos")]
 #[derive(Default)]
 struct MenuState {
     selected: Cell<Option<usize>>,
 }
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind=MainThreadOnly]
@@ -64,8 +70,61 @@ pub fn menu(
 ) {
     menu_at(window, options, Place::Pointer, cx, choose);
 }
+/// A menu at `place`, drawn as macOS's (`pm_shell::popup_menu`); `choose`
+/// gets the chosen item's preorder index, or None when it closed.
+#[cfg(windows)]
+pub fn menu_at(
+    window: &mut Window,
+    options: &[Value],
+    place: Place,
+    cx: &mut App,
+    choose: impl FnOnce(Option<usize>, &mut App) + 'static,
+) {
+    use pm_shell::popup_menu::{Anchor, MenuItem};
+    fn rows(options: &[Value], next: &mut usize) -> Vec<MenuItem> {
+        options
+            .iter()
+            .map(|option| {
+                let index = *next;
+                *next += 1;
+                let separator =
+                    option.is_null() || option.get("separator") == Some(&Value::Bool(true));
+                let label = option
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .or_else(|| option.as_str())
+                    .unwrap_or("");
+                MenuItem {
+                    label: label.to_owned(),
+                    index,
+                    enabled: option.get("disabled") != Some(&Value::Bool(true))
+                        && option.get("enabled") != Some(&Value::Bool(false)),
+                    checked: option.get("checked") == Some(&Value::Bool(true)),
+                    header: option.get("header") == Some(&Value::Bool(true)),
+                    separator,
+                    shortcut: option
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|c| !c.is_empty())
+                        .and_then(pm_shell::menu::chord_for),
+                    children: if separator { vec![] } else { rows(children(option), next) },
+                }
+            })
+            .collect()
+    }
+    #[cfg(test)]
+    SHOWN.with(|shown| *shown.borrow_mut() = options.to_vec());
+    let anchor = match place {
+        Place::Pointer => Anchor::Point(window.mouse_position()),
+        Place::Below(control) => Anchor::Below(control),
+        Place::Above(control) => Anchor::Above(control),
+    };
+    let _ = cx;
+    pm_shell::popup_menu::show(window.window_handle(), rows(options, &mut 0), anchor, choose);
+}
 /// A system menu (NSMenu, Liquid Glass on macOS 26) at `place`; `choose`
 /// gets the chosen item's preorder index, or None when it closed.
+#[cfg(target_os = "macos")]
 pub fn menu_at(
     window: &mut Window,
     options: &[Value],
@@ -183,6 +242,7 @@ fn children(option: &Value) -> &[Value] {
         .map(Vec::as_slice)
         .unwrap_or_default()
 }
+#[cfg(target_os = "macos")]
 fn append_menu(
     menu: &NSMenu,
     options: &[Value],
@@ -307,6 +367,11 @@ pub fn effect_options(state: &pm_kernel::state::StateSnapshot) -> Vec<Value> {
     result
 }
 
+/// Windows: screen readers hear the change through the window's own
+/// accessibility tree; GPUI's has no live announcements yet.
+#[cfg(windows)]
+pub fn announce(_window: &crate::platform::NSWindow, _message: &str) {}
+#[cfg(target_os = "macos")]
 pub fn announce(window: &objc2_app_kit::NSWindow, message: &str) {
     use objc2_app_kit::{
         NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
