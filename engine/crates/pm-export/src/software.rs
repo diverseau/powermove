@@ -917,7 +917,7 @@ fn probe_and_verify(
             ));
         }
         Some(AudioReport {
-            codec: name.into(),
+            codec: sample_entry(got, name),
             sample_rate: f64::from(want.sample_rate),
             channels: u32::from(want.channels),
             bits_per_channel: number(got, "bits_per_raw_sample").max(number(got, "bits_per_sample"))
@@ -992,10 +992,13 @@ fn probe_and_verify(
     if !problems.is_empty() {
         return Err(Error::Verify(problems.join("; ")));
     }
+    // Named as the MP4 reader names them (verify.rs): the sample entry, the
+    // codec's profile name and its chroma subsampling.
     Ok(VerifyReport {
-        codec: want_name.into(),
-        profile: want_profile.into(),
-        pixel_format: pix.into(),
+        codec: sample_entry(video, want_name),
+        profile: spec.codec.name(),
+        pixel_format: verify::expected_pixel_format(spec.codec, spec.alpha != AlphaOutput::None)
+            .into(),
         depth: spec.codec.depth(),
         cicp: spec.tags.cicp(),
         full_range: false,
@@ -1015,6 +1018,17 @@ fn probe_and_verify(
         bytes: fs::metadata(path).map_err(io)?.len(),
         mix: None,
     })
+}
+
+/// A stream's sample entry (`apch`, `hvc1`, `mp4a`), else the codec's name
+/// (a container without four-character codes).
+fn sample_entry(stream: &Value, name: &str) -> String {
+    match stream["codec_tag_string"].as_str() {
+        Some(tag) if tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            tag.into()
+        }
+        _ => name.into(),
+    }
 }
 
 #[cfg(test)]
