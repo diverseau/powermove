@@ -21,7 +21,10 @@
 //!   Select tool, edits it.
 use super::{GizmoSurface, inverse_point, transform};
 use gpui::{prelude::*, *};
+#[cfg(target_os = "macos")]
 use gpui_macos::native_text::TextEvent;
+#[cfg(windows)]
+use pm_shell::text::TextEvent;
 use pm_kernel::{
     Call, Caller, Command, ContentCommand, GestureCall, LayerCommand, PropertyCommand, Reply,
     Request, SelectionCall, TextCommand, WriteBody,
@@ -1590,6 +1593,7 @@ fn text_under(
         .map(|l| l.id)
 }
 
+#[cfg(target_os = "macos")]
 fn ns_rect(b: Bounds<Pixels>) -> objc2_foundation::NSRect {
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     NSRect::new(
@@ -1601,7 +1605,9 @@ fn ns_rect(b: Bounds<Pixels>) -> objc2_foundation::NSRect {
     )
 }
 /// The P-TEXT canvas slot over the viewer.
+#[cfg(target_os = "macos")]
 struct NativeInput(gpui_macos::native_text::NativeTextSlot);
+#[cfg(target_os = "macos")]
 impl TextInput for NativeInput {
     fn value(&self) -> String {
         self.0.value()
@@ -1656,6 +1662,7 @@ impl TextInput for NativeInput {
         pm_shell::flush_typing();
     }
 }
+#[cfg(target_os = "macos")]
 pub fn native_input(initial: &str, window: &Window) -> Option<Rc<dyn TextInput>> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
@@ -1671,6 +1678,64 @@ pub fn native_input(initial: &str, window: &Window) -> Option<Rc<dyn TextInput>>
         initial,
     );
     Some(Rc::new(NativeInput(slot)))
+}
+
+/// The P-TEXT canvas slot over the viewer (Windows: a transparent field).
+#[cfg(windows)]
+struct NativeInput(pm_shell::canvas_text::CanvasText);
+#[cfg(windows)]
+impl TextInput for NativeInput {
+    fn value(&self) -> String {
+        self.0.value()
+    }
+    fn selection(&self) -> (usize, usize) {
+        self.0.selection()
+    }
+    fn set_selection(&self, start: usize, end: usize) {
+        self.0.set_selection(start, end);
+    }
+    fn replace_value(&self, value: &str) {
+        self.0.replace_value(value);
+    }
+    fn composing(&self) -> bool {
+        self.0.composing()
+    }
+    fn focused(&self) -> bool {
+        self.0.focused()
+    }
+    fn focus(&self) {
+        self.0.focus();
+    }
+    fn set_font(&self, family: &str, points: f64) {
+        self.0.set_font(family, points);
+    }
+    // Windows has no system spelling over a GPUI field yet.
+    fn misspelled(&self) -> Vec<(usize, usize)> {
+        Vec::new()
+    }
+    fn context_menu(&self, _word: (usize, usize)) {}
+    fn place(&self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
+        self.0.place(bounds, clip);
+    }
+    // The field stands over the text: the input method opens at its caret.
+    fn stage_caret(&self, _caret: Option<(Bounds<Pixels>, Bounds<Pixels>)>) {}
+    fn marked_range(&self) -> Option<(usize, usize)> {
+        self.0.marked_range()
+    }
+    fn stage_input_rect(&self, _rect: Option<Bounds<Pixels>>) {}
+    fn take_events(&self) -> Vec<TextEvent> {
+        self.0.take_events()
+    }
+    fn on_event(&self, wake: Rc<dyn Fn()>) {
+        self.0.on_event(wake);
+    }
+    fn take_pending(&self) {
+        pm_shell::flush_typing();
+    }
+}
+#[cfg(windows)]
+pub fn native_input(initial: &str, window: &mut Window, cx: &mut App) -> Option<Rc<dyn TextInput>> {
+    Some(Rc::new(NativeInput(pm_shell::canvas_text::CanvasText::new(initial, window, cx))))
 }
 
 #[cfg(test)]

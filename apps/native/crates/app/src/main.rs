@@ -59,10 +59,12 @@ mod file_coordination;
 mod first_run;
 mod fork_auto_rebase;
 mod sign_in;
+#[cfg_attr(windows, path = "windows/first_run_stage.rs")]
 mod first_run_stage;
 // Development builds only (it draws with `pm_shell::capture_app`); the
 // stage tests run in them.
 #[cfg(debug_assertions)]
+#[cfg(target_os = "macos")]
 mod stage_capture;
 mod generated_panel;
 mod gizmo;
@@ -96,6 +98,7 @@ mod transitions;
 mod media_refresh;
 mod linked_sync;
 mod media_thumbs;
+#[cfg_attr(windows, path = "windows/quick_look.rs")]
 mod quick_look;
 mod media_sequence;
 #[cfg(debug_assertions)]
@@ -420,7 +423,7 @@ fn main() -> Result<()> {
     gpui_macos::launch::mark("main");
     // Development builds: the first-run stage drawn offscreen (stills, a
     // recording and frame costs) into a folder; no window opens.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, target_os = "macos"))]
     if args.first().is_some_and(|a| a == "--stage-capture") {
         let out = args.get(1).context(
             "Usage: powermove-native --stage-capture <folder> [stills|reduced|pacing|window|offer]",

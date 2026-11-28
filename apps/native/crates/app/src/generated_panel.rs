@@ -2116,7 +2116,7 @@ pub(crate) fn agent_slot(
     let build = v.agent_panel_builds.get(id)?.clone();
     let mut content = None;
     let mut native_tree = false;
-    let mut web_capture = None;
+    let mut web_capture: Option<(pm_compat_host::Rect, std::sync::Arc<RenderImage>)> = None;
     if let Some(target) = &build.target {
         content = v.extension_panel(target, rect, cx);
         if content.is_none() {
@@ -2154,6 +2154,10 @@ pub(crate) fn agent_slot(
                     if done && image.is_none() {
                         v.agent_panel_builds.get_mut(id).unwrap().snapshot = None;
                     }
+                    // Windows pages paint no snapshot yet (`image` is always none).
+                    #[cfg(windows)]
+                    let _ = &image;
+                    #[cfg(target_os = "macos")]
                     if let Some((source, image)) = image {
                         let key = (&*image as *const objc2_app_kit::NSImage) as usize;
                         let cached = v.agent_panel_builds.get_mut(id).unwrap();

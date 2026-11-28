@@ -3,14 +3,18 @@
 //! prepared here. One GPU renderer serves the entire sweep.
 use crate::mcp_services::{Rgba, decode_png, fit, image, png};
 use anyhow::{Result, anyhow, bail, ensure};
+#[cfg(target_os = "macos")]
 use objc2::runtime::AnyObject;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSColor, NSFont, NSFontAttributeName,
     NSForegroundColorAttributeName, NSGraphicsContext,
 };
+#[cfg(target_os = "macos")]
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGImageAlphaInfo, CGImageByteOrderInfo,
 };
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSAttributedString, NSDictionary, NSPoint, NSString};
 use pm_mcp::effect_lab::{Backdrop, Context, Request, Shape};
 use pm_mcp::services::ToolOutput;
@@ -587,6 +591,7 @@ impl Sheet {
 }
 
 /// AppKit paints the system font into a memory-only bitmap on the MCP worker.
+#[cfg(target_os = "macos")]
 fn paint_label(
     width: u32,
     height: u32,
@@ -665,6 +670,112 @@ fn paint_label(
             None => title,
         },
     ))
+}
+
+/// GDI paints the system font into a memory-only bitmap on the MCP worker,
+/// laid out as the AppKit label is.
+#[cfg(windows)]
+fn paint_label(
+    width: u32,
+    height: u32,
+    title: &str,
+    score: Option<&str>,
+) -> Result<(Vec<u8>, String)> {
+    use windows_sys::Win32::{
+        Foundation::SIZE,
+        Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            CreateFontW, DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteDC, DeleteObject, FW_NORMAL,
+            GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+        },
+    };
+    let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    // SAFETY: a memory DC over our own DIB section; every object made here
+    // is selected out and deleted before returning, and the bits are read
+    // only while the section lives.
+    unsafe {
+        let dc = CreateCompatibleDC(std::ptr::null_mut());
+        ensure!(!dc.is_null(), "Could not create the contact sheet label bitmap.");
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width as i32,
+            biHeight: -(height as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..std::mem::zeroed()
+        };
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        if bitmap.is_null() || bits.is_null() {
+            DeleteDC(dc);
+            bail!("Could not create the contact sheet label bitmap.");
+        }
+        let count = (width * height) as usize;
+        let canvas = std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), count);
+        canvas.fill([26, 26, 26, 255]);
+        let old_bitmap = SelectObject(dc, bitmap);
+        let face = wide("Segoe UI\0");
+        let px = if width < 64 { 12 } else { 15 };
+        let font = CreateFontW(
+            -px, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, DEFAULT_CHARSET as u32, 0, 0, 5, 0,
+            face.as_ptr(),
+        );
+        let old_font = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, 0x00FF_FFFF);
+        let measure = |s: &str| {
+            let w = wide(s);
+            let mut size = SIZE { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32, &mut size);
+            (size.cx as f64, size.cy as f64)
+        };
+        let padding = if width < 64 { 3. } else { 8. };
+        let score_width = score.map_or(0., |s| measure(s).0);
+        let stacked = height == 44;
+        let mut max_width = f64::from(width) - 2. * padding;
+        if !stacked && score.is_some() {
+            max_width -= score_width + 8.;
+        }
+        let mut title = title.to_owned();
+        if measure(&title).0 > max_width {
+            let ends: Vec<_> = title.char_indices().map(|(offset, _)| offset).collect();
+            let keep = ends.partition_point(|end| measure(&format!("{}…", &title[..*end])).0 <= max_width);
+            let end = ends.get(keep.saturating_sub(1)).copied().unwrap_or(0);
+            title.truncate(end);
+            title.push('…');
+        }
+        // AppKit's origin is the bottom left: the stacked title sits on the
+        // upper row, the score on the lower.
+        let row_height = if stacked { 22. } else { f64::from(height) };
+        let baseline = |line_height: f64, s: &str| ((line_height - measure(s).1) / 2.).floor().max(0.);
+        let draw = |s: &str, x: f64, y_up: f64| {
+            let w = wide(s);
+            let top = f64::from(height) - y_up - measure(s).1;
+            TextOutW(dc, x as i32, top as i32, w.as_ptr(), w.len() as i32);
+        };
+        let y = baseline(row_height, &title) + if stacked { row_height } else { 0. };
+        draw(&title, padding, y);
+        if let Some(score) = score {
+            let x = (f64::from(width) - padding - score_width).max(padding);
+            draw(score, x, baseline(row_height, score));
+        }
+        // BGRA → RGBA; GDI leaves alpha unset, the label is opaque.
+        let pixels = canvas.iter().flat_map(|&[b, g, r, _]| [r, g, b, 255]).collect();
+        SelectObject(dc, old_font);
+        SelectObject(dc, old_bitmap);
+        DeleteObject(font);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        Ok((
+            pixels,
+            match score {
+                Some(score) => format!("{title} · {score}"),
+                None => title,
+            },
+        ))
+    }
 }
 
 #[cfg(test)]

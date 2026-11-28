@@ -138,6 +138,21 @@ impl TextField {
             cx.emit(TextEvent::Changed(text));
             cx.notify();
         });
+        let mut subscriptions = vec![changed];
+        if kind == TextKind::Canvas {
+            // The host draws the selection from its own layout: it hears
+            // each move, in UTF-16 units.
+            let last = std::cell::Cell::new((usize::MAX, usize::MAX));
+            subscriptions.push(cx.observe(&state, move |_, state, cx| {
+                let state = state.read(cx);
+                let (start, end) = utf16_range(state.as_str(), state.selection_bytes());
+                if last.replace((start, end)) != (start, end) {
+                    cx.emit(TextEvent::Selection { start, end });
+                }
+                // Its observers read the selection and composition anew.
+                cx.notify();
+            }));
+        }
         Self {
             build: None,
             state,
@@ -162,7 +177,7 @@ impl TextField {
             editing: value.into(),
             quiet: false,
             had_keyboard: false,
-            _subscriptions: vec![changed],
+            _subscriptions: subscriptions,
         }
     }
     fn text(&self, cx: &App) -> String {
@@ -371,6 +386,26 @@ impl TextField {
             self.replace_text(&draft, cx);
             cx.emit(TextEvent::Changed(draft));
         }
+    }
+    /// Canvas: the selection in UTF-16 units.
+    pub fn selection_utf16(&self, cx: &App) -> (usize, usize) {
+        let state = self.state.read(cx);
+        utf16_range(state.as_str(), state.selection_bytes())
+    }
+    /// Canvas: selects `start..end` (UTF-16 units; the caret at `end`).
+    pub fn set_selection_utf16(&mut self, start: usize, end: usize, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            let (start, end) = (byte_offset(s.as_str(), start), byte_offset(s.as_str(), end));
+            s.move_to(start, cx);
+            if end != start {
+                s.select_to(end, cx);
+            }
+        });
+    }
+    /// Canvas: the range an input method is composing, in UTF-16 units.
+    pub fn composition_utf16(&self, cx: &App) -> Option<(usize, usize)> {
+        let state = self.state.read(cx);
+        state.composition_bytes().map(|r| utf16_range(state.as_str(), r))
     }
     pub fn set_value(&mut self, value: &str, cx: &mut Context<Self>) {
         if value.is_empty()
@@ -605,4 +640,21 @@ impl Render for TextField {
             .when(self.fill, |d| d.h_full())
             .child(well)
     }
+}
+
+/// A UTF-8 byte range as UTF-16 units.
+fn utf16_range(text: &str, bytes: std::ops::Range<usize>) -> (usize, usize) {
+    let units = |b: usize| text.get(..b.min(text.len())).map_or(0, |t| t.encode_utf16().count());
+    (units(bytes.start), units(bytes.end))
+}
+/// A UTF-16 offset as a UTF-8 byte offset on a character boundary.
+fn byte_offset(text: &str, units: usize) -> usize {
+    let mut counted = 0;
+    for (byte, c) in text.char_indices() {
+        if counted >= units {
+            return byte;
+        }
+        counted += c.len_utf16();
+    }
+    text.len()
 }

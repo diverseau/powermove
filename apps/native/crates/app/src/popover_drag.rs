@@ -133,6 +133,96 @@ pub(crate) mod native {
     }
 }
 
+/// The same calls over Win32, in macOS's screen space (points, y up from
+/// the primary display's top edge negated), so the drag above reads alike.
+#[cfg(windows)]
+pub(crate) mod native {
+    use super::Area;
+    use crate::platform::NSWindow;
+    use windows_sys::Win32::{
+        Foundation::{POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::{
+            HiDpi::GetDpiForWindow,
+            WindowsAndMessaging::{
+                GetClientRect, GetCursorPos, GetWindowRect, SWP_NOACTIVATE,
+                SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+            },
+        },
+    };
+    fn hwnd(window: &NSWindow) -> windows_sys::Win32::Foundation::HWND {
+        window.hwnd() as _
+    }
+    fn scale(window: &NSWindow) -> f64 {
+        // SAFETY: a plain query; a stale handle answers 0.
+        unsafe { GetDpiForWindow(hwnd(window)) }.max(96) as f64 / 96.
+    }
+    /// A y-down pixel rectangle as a y-up point area.
+    fn area(r: RECT, scale: f64) -> Area {
+        Area {
+            x: r.left as f64 / scale,
+            y: -(r.bottom as f64) / scale,
+            w: (r.right - r.left) as f64 / scale,
+            h: (r.bottom - r.top) as f64 / scale,
+        }
+    }
+    /// The pointer on screen (at the primary display's scale).
+    pub fn pointer() -> (f64, f64) {
+        let mut p = POINT { x: 0, y: 0 };
+        // SAFETY: writes the local point.
+        unsafe { GetCursorPos(&mut p) };
+        // SAFETY: a plain query.
+        let scale = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f64 / 96.;
+        (p.x as f64 / scale, -(p.y as f64) / scale)
+    }
+    pub fn frame(window: &NSWindow) -> Area {
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: writes the local rect; a stale handle leaves it empty.
+        unsafe { GetWindowRect(hwnd(window), &mut r) };
+        area(r, scale(window))
+    }
+    /// The content area on screen (the drawn chrome is content: the client
+    /// area is the whole window but its frame).
+    pub fn content(window: &NSWindow) -> Area {
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut origin = POINT { x: 0, y: 0 };
+        // SAFETY: writes the locals; a stale handle leaves them empty.
+        unsafe {
+            GetClientRect(hwnd(window), &mut r);
+            ClientToScreen(hwnd(window), &mut origin);
+        }
+        let r = RECT {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x + r.right,
+            bottom: origin.y + r.bottom,
+        };
+        area(r, scale(window))
+    }
+    /// Moves the window's bottom-left corner (y up) to `origin`.
+    pub fn move_to(window: &NSWindow, origin: (f64, f64)) {
+        let s = scale(window);
+        let f = frame(window);
+        let (x, top) = (origin.0 * s, -(origin.1 + f.h) * s);
+        // SAFETY: moves our own window; size and order kept.
+        unsafe {
+            SetWindowPos(
+                hwnd(window),
+                std::ptr::null_mut(),
+                x.round() as i32,
+                top.round() as i32,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+    /// See-through over a dock target: GPUI's composed (redirection-free)
+    /// windows take no layered alpha, so the popover stays opaque on Windows
+    /// while the editor's drop preview shows around it.
+    pub fn see_through(_window: &NSWindow, _on: bool) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

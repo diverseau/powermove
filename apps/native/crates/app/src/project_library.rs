@@ -414,7 +414,10 @@ impl ProjectLibrary {
         let (Some(form), Some(window)) = (self.controller.form.clone(), self.parent()) else {
             return;
         };
+        #[cfg(target_os = "macos")]
         let mtm = objc2::MainThreadMarker::new().unwrap();
+        #[cfg(windows)]
+        let mtm = ();
         let sheet = new_project_sheet(&form, &self.tokens, mtm);
         let open = OpenSheet::present((sheet, Default::default()), &window, Some("name"));
         let actions = open.actions.clone();
@@ -458,9 +461,12 @@ impl ProjectLibrary {
                 }
                 "link" => {
                     form.linked = form.linked.map(|linked| !linked);
+                    #[cfg(target_os = "macos")]
                     if let Some(link) = open.sheet.buttons.get("link") {
                         crate::library_surface::appkit::show_link(link, form);
                     }
+                    #[cfg(windows)]
+                    crate::library_surface::appkit::show_link(&open, form);
                 }
                 "resolution" => {
                     let _ =

@@ -5154,9 +5154,12 @@ impl crate::gizmo::Host for ControllerDelegate {
         &self,
         initial: &str,
         window: &mut Window,
-        _: &mut App,
+        _cx: &mut App,
     ) -> Option<Rc<dyn crate::gizmo::text::TextInput>> {
-        crate::gizmo::text::native_input(initial, window)
+        #[cfg(target_os = "macos")]
+        return crate::gizmo::text::native_input(initial, window);
+        #[cfg(windows)]
+        crate::gizmo::text::native_input(initial, window, _cx)
     }
 }
 struct SurfaceWindow {

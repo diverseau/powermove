@@ -3230,6 +3230,9 @@ impl Render for Editor {
             .absolute()
             .size_full()
         }));
+        // Windows: the canvas text slot over the text being edited.
+        #[cfg(windows)]
+        let root = root.children(crate::canvas_text::element(w));
         root
     }
 }

@@ -243,6 +243,16 @@ impl EditableTextState {
         self.marked_range.clone()
     }
 
+    /// The selection as a UTF-8 byte range in the text, start before end.
+    pub fn selection_bytes(&self) -> Range<usize> {
+        self.selected_byte_range()
+    }
+
+    /// The UTF-8 byte range an input method is composing, while it is.
+    pub fn composition_bytes(&self) -> Option<Range<usize>> {
+        self.marked_range.clone()
+    }
+
     pub(super) fn accessibility_text_metrics(&self) -> &AccessibilityTextMetrics {
         &self.accessibility_text_metrics
     }
