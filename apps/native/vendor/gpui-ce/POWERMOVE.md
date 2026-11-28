@@ -29,7 +29,10 @@ windows). Changes from upstream: the `gpui_ce_fonts` dev-dependency is dropped
 `is_momentum` (false: Windows reports inertia through DirectManipulation as
 ordinary deltas); `CursorStyle::Move` maps to `IDC_SIZEALL` (Split, Rotate and
 the zooms have no system cursor and show the arrow until they get their own);
-`examples/hello.rs` opens a window as a smoke test of the backend.
+`examples/hello.rs` opens a window as a smoke test of the backend;
+`resize` measures the window's frame again before sizing it (the offset
+taken at creation predates a dialog's frame, so a sheet fitting itself came
+out short).
 
 P-LAYERS (Windows): a window's DirectComposition tree is a root container
 with GPUI's swap-chain visual on top, so an app can put its own visuals under

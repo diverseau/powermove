@@ -634,6 +634,9 @@ impl PlatformWindow for WindowsWindow {
 
     fn resize(&mut self, size: Size<Pixels>) {
         let hwnd = self.0.hwnd;
+        // Powermove (P-WINDOWS): the frame as it is now. Taken at creation,
+        // before a dialog's frame applied, it set a sheet 16 x 39 short.
+        self.state.border_offset.update(hwnd).log_err();
         let bounds = gpui::bounds(self.bounds().origin, size).to_device_pixels(self.scale_factor());
         let rect = calculate_window_rect(bounds, &self.state.border_offset);
 

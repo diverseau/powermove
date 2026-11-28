@@ -757,10 +757,19 @@ pub(crate) fn folder_sync(dir: &Path, hooks: &PublishHooks) -> Result<Folder, Pr
     } else {
         dir
     };
+    // Windows opens no folder as a file; NTFS journals its entries.
+    #[cfg(windows)]
+    let sync = {
+        std::fs::metadata(dir).map_err(|e| io_err(dir, e))?;
+        || pm_os::fs::sync_path(dir)
+    };
+    #[cfg(not(windows))]
     let handle = File::open(dir).map_err(|e| io_err(dir, e))?;
+    #[cfg(not(windows))]
+    let sync = || handle.sync_all();
     let (full, plain) = hooks.folder_sync.as_ref().map_or((None, None), |f| f());
     let injected = |errno: i32| Err(io::Error::from_raw_os_error(errno));
-    let full = match full.map_or_else(|| handle.sync_all(), injected) {
+    let full = match full.map_or_else(sync, injected) {
         Ok(()) => {
             return Ok(Folder {
                 sync: FolderSync::Full,

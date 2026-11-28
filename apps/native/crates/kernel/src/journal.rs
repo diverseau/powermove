@@ -196,6 +196,9 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
             log.push(dir.to_path_buf());
         }
     });
+    #[cfg(windows)]
+    return pm_os::fs::sync_path(dir);
+    #[cfg(not(windows))]
     full_sync(&File::open(dir)?)
 }
 
@@ -383,6 +386,16 @@ impl Durability {
             .expect("targets")
             .push(target.clone());
         Ok(target)
+    }
+
+    /// Stops syncing `target` (its file is about to close).
+    #[cfg(windows)]
+    fn unregister(&self, target: &Arc<SyncTarget>) {
+        self.shared
+            .targets
+            .lock()
+            .expect("targets")
+            .retain(|t| !Arc::ptr_eq(t, target));
     }
 
     fn submit(&self, job: Job) {
@@ -903,6 +916,21 @@ impl Journal {
                 revision: initial.revision,
             },
         )?;
+        // Windows renames no folder holding an open file: the header is
+        // durable, so the segment closes, its folder is published, and it
+        // opens again where it now is.
+        #[cfg(windows)]
+        let (file, target) = {
+            durability.unregister(&target);
+            drop((file, target));
+            fs::rename(&staging, &dir)?;
+            let file = OpenOptions::new()
+                .append(true)
+                .open(dir.join(segment_name(0)))?;
+            let target = durability.register(&file, project)?;
+            (file, target)
+        };
+        #[cfg(not(windows))]
         fs::rename(&staging, &dir)?;
         sync_dir(project_dir)?;
         let checkpoint_bytes = Arc::new(AtomicU64::new(0));

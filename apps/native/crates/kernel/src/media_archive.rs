@@ -281,6 +281,10 @@ impl Archive {
         mime: &str,
         observed: Option<MediaEntry>,
     ) -> Result<Original, ProjectIoError> {
+        // Windows flushes only a handle open for writing.
+        #[cfg(windows)]
+        pm_os::fs::sync_path(&temporary).map_err(|e| io_err(&temporary, e))?;
+        #[cfg(not(windows))]
         crate::journal::full_sync(&File::open(&temporary).map_err(|e| io_err(&temporary, e))?)
             .map_err(|e| io_err(&temporary, e))?;
         let destination = self.root.join(&hash);
@@ -370,6 +374,9 @@ fn same_source(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.len() == b.len() && a.modified().ok() == b.modified().ok()
 }
 fn sync_directory(path: &Path) -> Result<(), ProjectIoError> {
+    #[cfg(windows)]
+    return pm_os::fs::sync_path(path).map_err(|e| io_err(path, e));
+    #[cfg(not(windows))]
     File::open(path)
         .and_then(|file| crate::journal::full_sync(&file))
         .map_err(|e| io_err(path, e))

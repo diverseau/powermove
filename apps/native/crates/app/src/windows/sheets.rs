@@ -933,6 +933,8 @@ impl Render for FormView {
                     _ => {}
                 }
             }))
-            .child(div().relative().w_full().child(column).child(measure))
+            // Out of flow, so the form's own height (not the window's) is
+            // what `measure` reads.
+            .child(div().absolute().top_0().left_0().w_full().child(column).child(measure))
     }
 }

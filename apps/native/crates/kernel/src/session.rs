@@ -907,8 +907,7 @@ impl Kernel {
                         writer.write_settings(writes).map_err(failure)?;
                         if apply_record {
                             crate::persistence::atomic_write(&applied, b"").map_err(failure)?;
-                            std::fs::File::open(&profile)
-                                .and_then(|dir| dir.sync_all())
+                            pm_os::fs::sync_path(&profile)
                                 .map_err(failure)?;
                         }
                         if profile
@@ -922,8 +921,7 @@ impl Kernel {
                                 Err(e) => return Err(failure(e)),
                             }
                             let _ = std::fs::remove_file(&applied);
-                            std::fs::File::open(&profile)
-                                .and_then(|dir| dir.sync_all())
+                            pm_os::fs::sync_path(&profile)
                                 .map_err(failure)?;
                         }
                         self.library = Some(writer);
