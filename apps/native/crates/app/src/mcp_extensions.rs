@@ -1,7 +1,11 @@
 //! Main-thread services for windowless MCP extension realms. The production
 //! applier lays out hidden measurement elements; no editor or window is shown.
+#[cfg(target_os = "macos")]
 use objc2::MainThreadMarker;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
+#[cfg(windows)]
+use pm_compat_host::MainThreadMarker;
 use pm_compat_host::{
     DomPanelHost, HostEvent, DomHost, PanelSlot, PanelSpec, Rect, StoreDataStores, SyncHandler,
     Trust,
@@ -277,11 +281,14 @@ impl Owner {
 pub(crate) fn run(
     work: impl FnOnce(RenderFonts) -> anyhow::Result<()> + Send + 'static,
 ) -> anyhow::Result<()> {
-    let mtm =
-        MainThreadMarker::new().ok_or_else(|| anyhow::anyhow!("MCP services require main"))?;
-    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Prohibited);
-    app.finishLaunching();
+    #[cfg(target_os = "macos")]
+    {
+        let mtm =
+            MainThreadMarker::new().ok_or_else(|| anyhow::anyhow!("MCP services require main"))?;
+        let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Prohibited);
+        app.finishLaunching();
+    }
     let mut service = pm_text::host::FontService::new().map_err(anyhow::Error::msg)?;
     let broker = pm_text::host::FontBroker::new();
     broker.set_generation(service.generation());
@@ -292,6 +299,7 @@ pub(crate) fn run(
     let worker = std::thread::spawn(move || work(fonts));
     let mut owners = vec![];
     while !worker.is_finished() {
+        #[cfg(target_os = "macos")]
         objc2::rc::autoreleasepool(|_| {
             pm_text::host::serve(&mut service, broker.take_asks());
             owners.extend(HOSTS.lock().unwrap().drain(..).map(Owner::new));
@@ -301,9 +309,32 @@ pub(crate) fn run(
                 &NSDate::dateWithTimeIntervalSinceNow(0.01),
             );
         });
+        // Windows: one bounded turn of the thread's message queue.
+        #[cfg(windows)]
+        {
+            pm_text::host::serve(&mut service, broker.take_asks());
+            owners.extend(HOSTS.lock().unwrap().drain(..).map(Owner::new));
+            owners.retain_mut(Owner::tick);
+            pump_messages();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
     ACTIVE.store(false, Ordering::Release);
     worker
         .join()
         .map_err(|_| anyhow::anyhow!("MCP worker panicked"))?
+}
+
+/// Dispatches what the main thread's queue holds, waiting for none.
+#[cfg(windows)]
+fn pump_messages() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+    // SAFETY: the standard non-blocking pump over a local MSG.
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
 }

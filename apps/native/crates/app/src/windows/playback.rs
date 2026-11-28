@@ -17,12 +17,27 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 /// The timecode's box: exactly the width of `00:00:00:00` in the timecode
 /// font (tabular digits, so every time fits), the slot the timeline's
 /// readout keeps for it.
-pub fn timecode_slot(t: &pm_design::Tokens, window: &Window) -> Slot {
+pub fn timecode_slot(t: &pm_design::Tokens) -> Slot {
+    let size = t.typography.timecode;
+    // Measured by the transport's window once per size; until then the
+    // system face's tabular digits (0.55 em) and colons (0.27 em).
+    let text = CLOCK.with(|c| c.get().filter(|(at, _)| *at == size).map(|(_, w)| w))
+        .unwrap_or(size * (8. * 0.55 + 3. * 0.27));
     Slot {
-        w: pm_shell::transport::text_width("00:00:00:00", t.typography.timecode, 500, window).ceil()
-            + t.metrics.border,
-        h: (t.typography.timecode * t.typography.dense_leading).ceil(),
+        w: text.ceil() + t.metrics.border,
+        h: (size * t.typography.dense_leading).ceil(),
     }
+}
+thread_local! {
+    /// `00:00:00:00`'s measured width, by timecode size.
+    static CLOCK: std::cell::Cell<Option<(f32, f32)>> = const { std::cell::Cell::new(None) };
+}
+/// Measures the timecode in `window`'s text system, for every slot after.
+fn measure_clock(t: &pm_design::Tokens, window: &Window) -> Slot {
+    let size = t.typography.timecode;
+    let width = pm_shell::transport::text_width("00:00:00:00", size, 500, window);
+    CLOCK.with(|c| c.set(Some((size, width))));
+    timecode_slot(t)
 }
 
 /// A `width` pt outline just outside the composition frame, shown only
@@ -348,7 +363,7 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
                     // Measured once per timecode size, never per tick.
                     if measured.as_ref().is_none_or(|(size, _)| *size != tokens.typography.timecode)
                         && let Some(window) = window
-                        && let Ok(slot) = window.update(cx, |_, w, _| timecode_slot(&tokens, w))
+                        && let Ok(slot) = window.update(cx, |_, w, _| measure_clock(&tokens, w))
                     {
                         measured = Some((tokens.typography.timecode, slot));
                     }

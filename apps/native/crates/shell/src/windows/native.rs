@@ -378,8 +378,8 @@ impl NativeWindow {
 }
 
 /// Whether `window` shows on screen (not minimized).
-pub fn window_shown(window: &gpui::Window) -> bool {
-    NativeWindow::of(window).is_some_and(|w| w.is_visible())
+pub fn window_shown(window: &NativeWindow) -> bool {
+    window.is_visible()
 }
 
 /// Every editor window's host, front first.
@@ -444,6 +444,8 @@ pub struct Host {
     pub native_panel_fades: Rc<RefCell<Vec<(String, [f64; 2])>>>,
     pub native_style: Option<Rc<dyn Fn(&Tokens)>>,
     pub native_pending: Option<Rc<dyn Fn() -> bool>>,
+    /// The extension pages' accessibility trees (AppKit views on macOS).
+    pub native_accessibility: Vec<()>,
     pub native_present: Option<Rc<dyn Fn(f64, f64) -> bool>>,
     pub restored_project: Option<(String, bool)>,
     pub restored_front: bool,
@@ -530,6 +532,7 @@ impl Host {
             native_panel_fades: Rc::default(),
             native_style: None,
             native_pending: None,
+            native_accessibility: vec![],
             native_present: None,
             restored_project: None,
             restored_front: false,

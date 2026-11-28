@@ -21,7 +21,8 @@ pub use mac::{
 mod windows;
 #[cfg(windows)]
 pub use windows::{
-    PanelSnapshotCache, SheetCall, SheetGate, StoreDataStores, UNAVAILABLE, WARM_PANEL_LIMIT,
+    MainThreadMarker, PanelSnapshotCache, SheetCall, SheetGate, StoreDataStores, UNAVAILABLE,
+    WARM_PANEL_LIMIT,
     WebDomHost as DomHost, set_sheet_gate,
 };
 #[cfg(target_os = "macos")]

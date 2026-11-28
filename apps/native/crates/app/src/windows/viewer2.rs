@@ -367,9 +367,12 @@ impl Popout {
     }
     /// Places an embedded pane: `[x, y, w, h]` in content points, top-left
     /// origin, as the shell lays out the viewer.
-    pub fn place(&self, rect: [f64; 4], _tile: [f64; 4], scale: f64) {
+    pub fn place(&self, rect: [f64; 4], _tile: [f64; 4]) {
         if self.slot.frame.get() != Some(rect) {
-            self.slot.place(rect, scale);
+            use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+            // SAFETY: a plain query; a stale handle answers 0.
+            let dpi = unsafe { GetDpiForWindow(self.window.hwnd() as _) };
+            self.slot.place(rect, dpi.max(96) as f64 / 96.);
         }
     }
     /// The pane's frame in its window's points, while placed.

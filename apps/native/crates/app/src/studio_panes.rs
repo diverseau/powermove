@@ -6,11 +6,14 @@
 use crate::session::Controller;
 use crate::viewer2::Popout;
 use gpui::Context;
+#[cfg(target_os = "macos")]
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
     sel,
 };
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{NSAccessibility, NSFont, NSMenuItem, NSPopUpButton};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRect, NSString};
 use pm_engine_service::studio::{Axis, Pane as EnginePane, Preview, ViewCamera};
 use pm_scene3d::navigation::Vec3;
@@ -83,10 +86,12 @@ pub struct Pane {
     menu_label: Option<(Look, Preview)>,
 }
 
+#[cfg(target_os = "macos")]
 struct TargetIvars {
     pane: usize,
     sender: async_channel::Sender<(usize, isize)>,
 }
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -104,6 +109,7 @@ define_class!(
 );
 
 /// The pull-down: a title row naming the look, the looks, then the previews.
+#[cfg(target_os = "macos")]
 fn menu(pane: usize, sender: async_channel::Sender<(usize, isize)>) -> (Retained<NSPopUpButton>, Retained<PaneTarget>) {
     let mtm = MainThreadMarker::new().unwrap();
     let button = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::ZERO, true);
@@ -129,6 +135,7 @@ fn menu(pane: usize, sender: async_channel::Sender<(usize, isize)>) -> (Retained
     button.setAccessibilityLabel(Some(&NSString::from_str("View")));
     (button, target)
 }
+#[cfg(target_os = "macos")]
 fn title(button: &NSPopUpButton, look: Look, tier: Preview) {
     let name = LOOKS.iter().find(|(l, _)| *l == look).map_or("", |(_, n)| n);
     let speed = if tier == Preview::Live { "Fast" } else { "Quality" };
@@ -259,14 +266,26 @@ impl Controller {
         while self.studio_panes.len() < count - 1 {
             let index = self.studio_panes.len();
             let window = self.host.borrow().window.clone();
+            #[cfg(target_os = "macos")]
             let Ok(mut popout) = Popout::embed(&self.engine.metal_device(), &window) else {
                 break;
             };
-            let sender = self.studio_pane_events(cx);
-            let (button, target) = menu(index, sender);
-            popout.view().addSubview(&button);
-            popout.menu = Some(button);
-            self.studio_pane_targets.push(Retained::into_super(target));
+            #[cfg(target_os = "macos")]
+            {
+                let sender = self.studio_pane_events(cx);
+                let (button, target) = menu(index, sender);
+                popout.view().addSubview(&button);
+                popout.menu = Some(button);
+                self.studio_pane_targets.push(Retained::into_super(target));
+            }
+            // Windows: the pane's pull-down is drawn by the editor over the
+            // pane (its events arrive on the same channel).
+            #[cfg(windows)]
+            let Ok(popout) = Popout::embed(&window) else {
+                break;
+            };
+            #[cfg(windows)]
+            let _ = self.studio_pane_events(cx);
             let (input, received) = async_channel::unbounded();
             popout.listen(input);
             cx.spawn(async move |this, cx| {
@@ -369,6 +388,7 @@ impl Controller {
                 pane.applied = Some((camera, pane.tier));
             }
             if pane.menu_label != Some((pane.look, pane.tier)) {
+                #[cfg(target_os = "macos")]
                 if let Some(button) = &pane.popout.menu {
                     title(button, pane.look, pane.tier);
                 }
@@ -561,6 +581,7 @@ impl Controller {
         for pane in self.studio_panes.drain(..) {
             pane.popout.shutdown();
         }
+        #[cfg(target_os = "macos")]
         self.studio_pane_targets.clear();
         let host = self.host.borrow();
         if host.viewer_split.get() != 1 {

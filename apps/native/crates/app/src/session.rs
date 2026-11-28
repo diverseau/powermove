@@ -339,6 +339,7 @@ pub struct Controller {
     pub popout: Option<crate::viewer2::Popout>,
     /// Studio 3D views beyond the first (3d-studio.md §2).
     pub studio_panes: Vec<crate::studio_panes::Pane>,
+    #[cfg(target_os = "macos")]
     pub studio_pane_targets: Vec<objc2::rc::Retained<objc2_foundation::NSObject>>,
     pub studio_pane_sender: Option<async_channel::Sender<(usize, isize)>>,
     pub(crate) studio_pane_scenes: crate::studio_panes::PaneScenes,
@@ -1712,6 +1713,7 @@ impl Controller {
             playback: Default::default(),
             popout: None,
             studio_panes: vec![],
+            #[cfg(target_os = "macos")]
             studio_pane_targets: vec![],
             studio_pane_sender: None,
             studio_pane_scenes: Default::default(),

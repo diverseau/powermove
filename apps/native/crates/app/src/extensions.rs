@@ -3,7 +3,10 @@
 //! one WebKit document below GPUI. Nothing here can wait on extension code.
 use crate::session::Controller;
 use gpui::{prelude::*, *};
+#[cfg(target_os = "macos")]
 use objc2::MainThreadMarker;
+#[cfg(windows)]
+use pm_compat_host::MainThreadMarker;
 use pm_compat_host::{
     DomPanelHost, Error as PageError, HostEvent, DomHost, PanelSlot, PanelSpec, Rect,
     Result as PageResult, StoreDataStores, SyncHandler, Trust,
@@ -863,9 +866,11 @@ impl Controller {
         if self.extensions.unresponsive.is_some() {
             let shell = self.host.borrow();
             if let Some(sheet) = shell.window.attachedSheet() {
-                shell
-                    .window
-                    .endSheet_returnCode(&sheet, objc2_app_kit::NSModalResponseAbort);
+                #[cfg(target_os = "macos")]
+                let abort = objc2_app_kit::NSModalResponseAbort;
+                #[cfg(windows)]
+                let abort = -1000;
+                shell.window.endSheet_returnCode(&sheet, abort);
             }
         }
         let mut shell = self.host.borrow_mut();
@@ -3002,13 +3007,16 @@ impl Controller {
             eprintln!("an export page could not keep running in the background");
         }
         if !exporting {
-            let shell = self.host.borrow();
-            host.install_below(&shell.native_container(), &shell.gpui);
-            host.enable_panel_renderers(
-                &shell.native_container(),
-                &shell.gpui,
-                self.extensions.panel_snapshots.clone(),
-            );
+            #[cfg(target_os = "macos")]
+            {
+                let shell = self.host.borrow();
+                host.install_below(&shell.native_container(), &shell.gpui);
+                host.enable_panel_renderers(
+                    &shell.native_container(),
+                    &shell.gpui,
+                    self.extensions.panel_snapshots.clone(),
+                );
+            }
             host.set_panel_document_revision(
                 self.published
                     .as_ref()
@@ -3172,13 +3180,28 @@ impl Controller {
     /// Sends placement after layout: positions live in the realm's document.
     /// v1–3's `window.innerWidth` & co. follow the editor window's content.
     fn sync_viewport(&mut self) {
-        let (size, scale) = {
+        #[cfg(target_os = "macos")]
+        let viewport = {
             let shell = self.host.borrow();
             let view = &shell.gpui;
             let scale = view.window().map_or(2., |w| w.backingScaleFactor()) as f32;
-            (view.frame().size, scale)
+            let size = view.frame().size;
+            (size.width as f32, size.height as f32, scale)
         };
-        let viewport = (size.width as f32, size.height as f32, scale);
+        // Windows: the window's client area, in points.
+        #[cfg(windows)]
+        let viewport = {
+            use windows_sys::Win32::{
+                Foundation::RECT,
+                UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::GetClientRect},
+            };
+            let hwnd = self.host.borrow().window.hwnd() as _;
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: plain queries into a local rect; a stale handle fails.
+            let (dpi, _) = unsafe { (GetDpiForWindow(hwnd), GetClientRect(hwnd, &mut r)) };
+            let scale = dpi.max(96) as f32 / 96.;
+            ((r.right - r.left) as f32 / scale, (r.bottom - r.top) as f32 / scale, scale)
+        };
         if viewport.0 > 0.
             && self.extensions.viewport != Some(viewport)
             && let Some(host) = &self.extensions.host
