@@ -365,6 +365,16 @@ impl NativeWindow {
     pub fn windowNumber(&self) -> isize {
         self.hwnd
     }
+    /// GPUI keeps keyboard focus inside its windows: there is no separate
+    /// responder to hand back.
+    pub fn firstResponder(&self) -> Option<Rc<()>> {
+        None
+    }
+    pub fn makeFirstResponder(&self, _responder: Option<&()>) -> bool {
+        true
+    }
+    /// An owned window leaves with `orderOut`; Win32 has no child list.
+    pub fn removeChildWindow(&self, _child: &NativeWindow) {}
 }
 
 /// Whether `window` shows on screen (not minimized).
@@ -427,6 +437,8 @@ pub struct Host {
     pub contributed_choices: Vec<Choice>,
     /// The palette's recently run commands, listed first.
     palette_recents: Rc<RefCell<Vec<String>>>,
+    /// The composition flowchart is the open searchable menu.
+    flowchart: Cell<bool>,
     pub native_panels: Rc<RefCell<Vec<(String, crate::layout::Rect)>>>,
     pub native_panel_clips: Rc<RefCell<Vec<(String, crate::layout::Rect)>>>,
     pub native_panel_fades: Rc<RefCell<Vec<(String, [f64; 2])>>>,
@@ -512,6 +524,7 @@ impl Host {
             tokens: t,
             contributed_choices: vec![],
             palette_recents: Rc::default(),
+            flowchart: Cell::new(false),
             native_panels: Rc::default(),
             native_panel_clips: Rc::default(),
             native_panel_fades: Rc::default(),
@@ -1056,6 +1069,90 @@ impl Host {
             self.sender.clone(),
         );
     }
+    /// The composer pill's menus (the model picker, the reasoning menu)
+    /// above `anchor`: on Windows the searchable menu lists the same rows,
+    /// a chosen row answering `agentPick:i` as on macOS.
+    pub fn open_chooser(
+        &mut self,
+        owner: Option<Rc<NativeWindow>>,
+        anchor: crate::layout::Rect,
+        spec: crate::ChooserSpec,
+        dismiss: Option<String>,
+    ) {
+        let placeholder = if spec.placeholder.is_empty() {
+            "Search models".to_owned()
+        } else {
+            spec.placeholder.clone()
+        };
+        let width = Some(crate::transient::ComposerPicker::Model.width());
+        self.open_searchable(owner, chooser_choices(&spec), Some(anchor), None, dismiss, &placeholder, false, width, false);
+    }
+    /// Replaces the open chooser's rows; `false` when none is open.
+    pub fn update_chooser(&mut self, spec: crate::ChooserSpec, dismiss: Option<String>) -> bool {
+        crate::picker_menu::update(chooser_choices(&spec), dismiss)
+    }
+    /// Shows the agent's undo outcome on its toolbar item.
+    pub fn finish_agent_undo(&mut self, _document: Option<u64>, _version: u64, title: &'static str, retry: bool) -> bool {
+        let mut chrome = self.chrome.borrow_mut();
+        chrome.agent.undo_feedback = Some(title);
+        chrome.agent.undo_available = retry;
+        true
+    }
+    /// Whether the composition canvas has the keyboard (Tab replays there).
+    pub fn composition_canvas_focused(&self) -> bool {
+        self.canvas_focus.get()
+    }
+    pub fn close_flowchart(&mut self) {
+        if self.flowchart.take() {
+            crate::picker_menu::close();
+        }
+    }
+    pub fn flowchart_open(&self) -> bool {
+        self.flowchart.get() && crate::picker_menu::is_open()
+    }
+    /// The composition flowchart over the viewer: where the composition is
+    /// nested, and what it contains; a row opens that composition.
+    pub fn toggle_flowchart(&mut self, rows: Vec<crate::FlowchartRow>, document: u64) -> bool {
+        if self.flowchart_open() {
+            self.close_flowchart();
+            return true;
+        }
+        let mut heading = String::new();
+        let mut choices = vec![];
+        for row in rows {
+            match row {
+                crate::FlowchartRow::Heading(text) => heading = text,
+                crate::FlowchartRow::Empty(text) => {
+                    let mut c = Choice::new(text, "").within(heading.clone());
+                    c.informational = true;
+                    choices.push(c);
+                }
+                crate::FlowchartRow::Composition { id, name, current } => choices.push(
+                    Choice::new(
+                        name,
+                        crate::menu::palette_command(
+                            "composition.open",
+                            &[serde_json::json!(id), serde_json::json!(document)],
+                        ),
+                    )
+                    .within(heading.clone())
+                    .checked(current),
+                ),
+            }
+        }
+        let Some([x, y, _, _]) = self.viewer.frame() else {
+            return false;
+        };
+        let anchor = crate::layout::Rect {
+            x: x + 12.,
+            y,
+            w: self.tokens.metrics.popover_width,
+            h: 0.,
+        };
+        self.flowchart.set(true);
+        self.open_searchable(None, choices, Some(anchor), None, None, "Search compositions", false, None, false);
+        true
+    }
     /// The model picker's section state lives beside the profile on macOS;
     /// on Windows every section starts open.
     pub fn set_model_picker_profile(&mut self, _profile: &std::path::Path) {}
@@ -1326,3 +1423,38 @@ pub fn quit_blocker_window() -> Option<(Rc<NativeWindow>, Rc<NativeWindow>)> {
 
 /// The Add menu's width (macOS's `ADD_MENU_WIDTH`).
 const ADD_MENU_WIDTH: f32 = 228.;
+
+/// The chooser's rows as searchable choices: the harnesses, then each
+/// heading's models (or the reasoning levels), the actions at the foot.
+fn chooser_choices(spec: &crate::ChooserSpec) -> Vec<Choice> {
+    use crate::agent_chooser_model::{Menu, Part};
+    let mut heading = String::new();
+    let mut out = vec![];
+    for (i, row) in spec.rows.iter().enumerate() {
+        let mut choice = Choice::new(row.label.clone(), format!("agentPick:{i}")).stays(row.stays);
+        match row.part {
+            Some(Part::Heading) => {
+                heading = row.label.clone();
+                continue;
+            }
+            Some(Part::Harness) if spec.menu == Menu::Models => choice = choice.within("Agent").checked(row.checked),
+            Some(Part::Model) if spec.menu == Menu::Models => {
+                choice = choice.within(heading.clone()).checked(row.checked);
+                if !row.detail.is_empty() {
+                    choice = choice.detail(row.detail.clone());
+                } else if !heading.is_empty() {
+                    choice = choice.detail(heading.clone());
+                }
+            }
+            Some(Part::Effort) => choice = choice.checked(row.checked),
+            Some(Part::Status) => choice.informational = true,
+            Some(Part::Action | Part::Add) if spec.menu == Menu::Models => {}
+            _ => continue,
+        }
+        if row.disabled {
+            choice.informational = true;
+        }
+        out.push(choice);
+    }
+    out
+}

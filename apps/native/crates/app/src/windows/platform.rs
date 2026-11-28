@@ -36,6 +36,29 @@ pub type Retained<T> = Rc<T>;
 /// The GPU device the app's layers start with: the engine keeps its own.
 pub type GpuDevice = ();
 
+/// A window's background under its GPUI content (macOS's names).
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum WindowBackground {
+    #[default]
+    Opaque,
+    Transparent,
+    Blurred,
+}
+/// `macos_window_background`, setting the Windows background it means.
+pub trait WindowOptionsExt {
+    fn macos_window_background(self, background: WindowBackground) -> Self;
+}
+impl WindowOptionsExt for gpui::WindowOptions {
+    fn macos_window_background(mut self, background: WindowBackground) -> Self {
+        self.windows_window_background = match background {
+            WindowBackground::Opaque => gpui::WindowsWindowBackground::Opaque,
+            WindowBackground::Transparent => gpui::WindowsWindowBackground::Transparent,
+            WindowBackground::Blurred => gpui::WindowsWindowBackground::Blurred,
+        };
+        self
+    }
+}
+
 static TERMINATE: std::sync::OnceLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
     std::sync::OnceLock::new();
 static TERMINATE_HEARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -1,5 +1,7 @@
 //! Window-owned v4 runtime lifecycle and shell integration. The main thread
 //! only publishes immutable trees and enqueues input; JavaScript runs on owners.
+#[cfg(windows)]
+use crate::platform::WindowOptionsExt as _;
 use crate::{session::Controller, v4_view::SurfaceView};
 use gpui::{prelude::*, *};
 use pm_builtins::{BUILTIN_PANELS, Builtins, PlatformRequest, Publication};
@@ -2979,7 +2981,7 @@ impl Controller {
                 options.is_movable = false;
                 options.window_min_size = agent_minimum.map(|height| size(px(m.min_panel), px(height)));
                 // Clear GPUI content over the native material (language §12).
-                options = options.macos_window_background(gpui::MacosWindowBackground::Transparent);
+                options = options.macos_window_background(crate::platform::WindowBackground::Transparent);
             }
             if dialog {
                 options.is_resizable = false;

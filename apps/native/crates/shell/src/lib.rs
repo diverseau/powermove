@@ -40,6 +40,7 @@ pub mod pill;
 pub mod slot_stage;
 #[cfg_attr(windows, path = "windows/native.rs")]
 mod native;
+pub mod agent_chooser_model;
 mod native_model;
 #[cfg_attr(windows, path = "windows/native_control.rs")]
 pub mod native_control;
@@ -66,8 +67,7 @@ pub use macos::open_editor_tab;
 pub use native::{
     composer_passes, front_restoring, restore_arranging, set_front_restoring, window_shown,
 };
-#[cfg(target_os = "macos")]
-pub use native::agent_chooser::Spec as ChooserSpec;
+pub use agent_chooser_model::Spec as ChooserSpec;
 pub use native::{
     ExtensionAddMenuItem, ExtensionMenuItem, ExtensionMenuSection, ExtensionToolbarItem,
     ExtensionToolbarMod, install_menus,
@@ -95,9 +95,10 @@ pub use native::{
     document_subtitle, flush_typing, front_window_id, history_titles, live_window_ids,
     opens_in_place, project_menu_entries, send_menu_command, system_accent, zoom_limit,
 };
+pub use native_model::FlowchartRow;
 #[cfg(target_os = "macos")]
 pub use native::{
-    FlowchartRow, accent_color, agent_menu_windows, apply_tabs_mode, capture_agent_picker,
+    accent_color, agent_menu_windows, apply_tabs_mode, capture_agent_picker,
     check_palette_typing, editor_window_tabbing, native_color, popover_frame, request_close,
     resize_from_top, set_viewer_preference, viewer_preference, viewer_slot, viewer_window,
     window_backdrop,

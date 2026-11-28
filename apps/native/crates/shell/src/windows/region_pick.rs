@@ -10,7 +10,7 @@ pub fn cancel() -> bool {
 }
 
 /// Starts a pick over `window`'s content.
-pub fn pick(_window: gpui::AnyWindowHandle) -> async_channel::Receiver<Picked> {
+pub fn pick(_window: &crate::native::NativeWindow) -> async_channel::Receiver<Picked> {
     crate::native::not_yet("Select part of the screen");
     let (tx, rx) = async_channel::bounded(1);
     let _ = tx.try_send(None);

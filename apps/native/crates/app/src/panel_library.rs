@@ -6,6 +6,8 @@
 //! there; a workspace card activates it, and a saved one can be deleted (S012's
 //! alert). Everything it lists comes from the editor's own panel list and the
 //! kernel's workspace store; it keeps no state of its own.
+#[cfg(windows)]
+use crate::platform::WindowOptionsExt as _;
 use crate::session::Controller;
 use gpui::{prelude::*, *};
 use pm_design::Text;
@@ -1309,9 +1311,9 @@ fn open_library(editor: Entity<Controller>, cx: &mut App) {
     let (m, tokens) = (t.metrics, t.clone());
     let st = t.settings;
     let background = if t.translucent() {
-        gpui::MacosWindowBackground::Transparent
+        crate::platform::WindowBackground::Transparent
     } else {
-        gpui::MacosWindowBackground::Opaque
+        crate::platform::WindowBackground::Opaque
     };
     let _ = cx.open_window(
         WindowOptions::new()

@@ -155,6 +155,13 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
                         // Paint one frame now, even while the window is occluded
                         // (locked screen): GPUI's displayLayer: renders synchronously.
                         // Deferred so the frame callback never runs inside this update.
+                        #[cfg(windows)]
+                        "redraw" => {
+                            if let Some(handle) = v.host.borrow().window.handle() {
+                                let _ = handle.update(cx, |_, window, _| window.refresh());
+                            }
+                        },
+                        #[cfg(target_os = "macos")]
                         "redraw" => {
                             let view = v.host.borrow().gpui.clone();
                             // AppKit chrome (toolbar, tab bar) too: occluded windows skip display.
@@ -186,6 +193,12 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
                             v.save(path, cx)
                         },
                         // Diagnostics: the window's AppKit view tree (class, frame, hidden).
+                        #[cfg(windows)]
+                        "views" => {
+                            let w = v.host.borrow().window.clone();
+                            reply(json!({"views": Vec::<String>::new(), "window": w.windowNumber(), "visible": w.isVisible(), "key": w.isKeyWindow(), "selected": w.windowNumber()}));
+                        },
+                        #[cfg(target_os = "macos")]
                         "views" => {
                             let w = v.host.borrow().window.clone();
                             let mut out = vec![];
@@ -237,7 +250,7 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
                         "skipped_targets":status.as_ref().map(|s| s.skipped_targets),
                         "no_drawable":status.as_ref().map(|s| s.no_drawable),
                         "held_frames":status.as_ref().map(|s| s.held_frames),
-                        "metal_allocated_bytes":v.engine.metal_device().current_allocated_size(),
+                        "metal_allocated_bytes":metal_bytes(&v.engine),
                         "duration":v.duration(),
                     });
                     // Viewer-2 / lifecycle fields (a second object keeps json! shallow).
@@ -291,4 +304,15 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
             }).is_err() { break; }
         }
     }).detach();
+}
+
+/// The engine's GPU allocation, where Metal reports one.
+fn metal_bytes(engine: &pm_engine_service::EngineService) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    return Some(engine.metal_device().current_allocated_size());
+    #[cfg(windows)]
+    {
+        let _ = engine;
+        None
+    }
 }

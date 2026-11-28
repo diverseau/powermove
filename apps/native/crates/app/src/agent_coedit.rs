@@ -1,4 +1,6 @@
 //! Explicit turn undo, with the user's changes retained after confirmation.
+#[cfg(windows)]
+use crate::platform::WindowOptionsExt as _;
 use crate::{
     alert::{Alert, Button},
     session::Controller,
@@ -274,7 +276,7 @@ impl Controller {
                     size(px(320.), px(44.)),
                 ))))
                 .titlebar(None)
-                .macos_window_background(gpui::MacosWindowBackground::Transparent);
+                .macos_window_background(crate::platform::WindowBackground::Transparent);
             options.parent = Some(parent);
             let _ = cx.open_window(options, move |window, cx| {
                 pm_shell::popover_frame(window, &tokens);

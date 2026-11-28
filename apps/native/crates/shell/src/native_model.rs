@@ -1,6 +1,18 @@
 //! The shell's platform-free command, menu and panel-geometry types, shared
 //! by the macOS host (`native.rs`) and the Windows one (`windows/native.rs`).
 
+/// A row of the composition flowchart.
+#[derive(Clone, Debug)]
+pub enum FlowchartRow {
+    Heading(String),
+    Empty(String),
+    Composition {
+        id: String,
+        name: String,
+        current: bool,
+    },
+}
+
 #[derive(Clone, Debug)]
 pub struct Command {
     pub name: String,
