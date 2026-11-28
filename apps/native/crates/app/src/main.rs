@@ -66,6 +66,7 @@ mod first_run_stage;
 mod stage_capture;
 mod generated_panel;
 mod gizmo;
+#[cfg_attr(windows, path = "windows/gizmo_layer.rs")]
 mod gizmo_layer;
 #[cfg(all(test, target_os = "macos"))]
 mod gpui_memory_tests;

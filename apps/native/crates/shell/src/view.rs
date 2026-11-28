@@ -3191,7 +3191,12 @@ impl Render for Editor {
         } else {
             scene.into_any_element()
         };
-        let root = div().relative().size_full().child(scene).children(self.drag_overlay(w, cx));
+        let root = div().relative().size_full();
+        // Windows: what macOS draws in sublayers of the viewer's view (the
+        // first-frame placeholder, the comp outline, the gizmo) is drawn
+        // under the workspace, showing through the viewer's slot; the
+        // playhead's layers ride over the GPUI view, so the transport is
+        // drawn over it.
         #[cfg(windows)]
         let root = root.children(self.host.clone().map(|host| {
             canvas(
@@ -3199,20 +3204,28 @@ impl Render for Editor {
                 move |_, _, window, cx| {
                     let host = host.borrow();
                     host.place_viewer(window);
-                    if let (Some(image), Some(frame), Some(r)) = (
-                        host.viewer_placeholder.borrow().clone(),
-                        host.viewer.frame(),
-                        host.viewer_rect.get(),
-                    ) {
-                        crate::transport::paint_placeholder(&image, frame, [r.x, r.y, r.w, r.h], window);
+                    let (Some(frame), Some(r)) = (host.viewer.frame(), host.viewer_rect.get()) else {
+                        return;
+                    };
+                    let slot = [r.x, r.y, r.w, r.h];
+                    if let Some(image) = host.viewer_placeholder.borrow().clone() {
+                        crate::transport::paint_placeholder(&image, frame, slot, window);
                     }
-                    if let (Some((color, width)), Some(frame), Some(r)) =
-                        (host.viewer_outline.get(), host.viewer.frame(), host.viewer_rect.get())
-                    {
-                        crate::transport::paint_outline(frame, [r.x, r.y, r.w, r.h], color, width, window);
+                    if let Some((color, width)) = host.viewer_outline.get() {
+                        crate::transport::paint_outline(frame, slot, color, width, window);
                     }
-                    crate::transport::paint(&host.transport.borrow(), window, cx);
+                    crate::transport::paint_gizmo(&host.gizmo.borrow(), slot, window, cx);
                 },
+            )
+            .absolute()
+            .size_full()
+        }));
+        let root = root.child(scene).children(self.drag_overlay(w, cx));
+        #[cfg(windows)]
+        let root = root.children(self.host.clone().map(|host| {
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| crate::transport::paint(&host.borrow().transport.borrow(), window, cx),
             )
             .absolute()
             .size_full()

@@ -4,18 +4,28 @@
 //! overlays and output transforms are drawn by engine-service in its final
 //! display pass, never by GPUI.
 use crate::session::Controller;
+#[cfg(target_os = "macos")]
 use foreign_types::ForeignType;
 use gpui::{App, Context, WeakEntity};
+#[cfg(target_os = "macos")]
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
     runtime::AnyObject, sel,
 };
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{
     NSBackingStoreType, NSMenu, NSMenuDelegate, NSMenuItem, NSView, NSWindow, NSWindowStyleMask,
 };
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use pm_engine_service::{Channels, MediaMode, OverlayGeometry, OverlayLine, color::Mastering};
 use std::{cell::RefCell, rc::Rc};
+
+#[cfg(windows)]
+#[path = "windows/viewer2.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::{Popout, act, install, move_to_screen, screens, update_checks, update_skim_checks, view_section};
 
 /// The viewer's output transform. SDR keeps the default extended-linear P3
 /// layer (EDR values preserved); PQ and HLG relabel the layer BT.2100 and
@@ -255,9 +265,11 @@ impl Action {
     }
 }
 
+#[cfg(target_os = "macos")]
 struct MenuIvars {
     actions: async_channel::Sender<Action>,
 }
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -275,12 +287,15 @@ define_class!(
 );
 
 /// `SEL *` out-parameter of `menuHasKeyEquivalent:forEvent:target:action:`.
+#[cfg(target_os = "macos")]
 #[repr(transparent)]
 struct SelOut(*mut std::ffi::c_void);
+#[cfg(target_os = "macos")]
 unsafe impl objc2::encode::Encode for SelOut {
     const ENCODING: objc2::encode::Encoding =
         objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Sel);
 }
+#[cfg(target_os = "macos")]
 define_class!(
     /// The Skimming menu shows its shortcuts (⌥S, ⌥⇧S) without matching
     /// them: the shell's chord resolver owns them, so in a text field ⌥S
@@ -304,17 +319,20 @@ define_class!(
     }
 );
 
+#[cfg(target_os = "macos")]
 struct Menu {
     _target: Retained<MenuTarget>,
     _skim_delegate: Option<Retained<DisplayOnly>>,
     items: Vec<(Action, Retained<NSMenuItem>)>,
     controllers: Vec<WeakEntity<Controller>>,
 }
+#[cfg(target_os = "macos")]
 thread_local! { static MENU: RefCell<Option<Menu>> = const { RefCell::new(None) }; }
 
 /// Adds a "Viewer" section to the shell's View menu (AppKit, like the Undo
 /// label update). The shell's menu model stays unchanged; when the shell grows
 /// these commands, this glue is removed.
+#[cfg(target_os = "macos")]
 pub fn install(entity: &gpui::Entity<Controller>, cx: &mut App) {
     let weak = entity.downgrade();
     let first = MENU.with(|m| m.borrow().is_none());
@@ -498,6 +516,7 @@ pub fn install(entity: &gpui::Entity<Controller>, cx: &mut App) {
         }
     });
 }
+#[cfg(target_os = "macos")]
 fn view_menu(_: MainThreadMarker) -> Option<Retained<NSMenu>> {
     let app = objc2_app_kit::NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
     app.mainMenu()?
@@ -506,6 +525,7 @@ fn view_menu(_: MainThreadMarker) -> Option<Retained<NSMenu>> {
         .find(|i| i.title().to_string() == "View")?
         .submenu()
 }
+#[cfg(target_os = "macos")]
 fn menu_item(
     mtm: MainThreadMarker,
     label: &str,
@@ -527,6 +547,7 @@ fn menu_item(
 }
 /// The controller owning the key window (editor or its popout), else the
 /// first live one.
+#[cfg(target_os = "macos")]
 fn focused(cx: &mut App) -> Option<gpui::Entity<Controller>> {
     let live: Vec<_> = MENU.with(|m| {
         m.borrow_mut().as_mut().map_or(vec![], |m| {
@@ -544,6 +565,7 @@ fn focused(cx: &mut App) -> Option<gpui::Entity<Controller>> {
         .cloned()
 }
 /// Checkmarks follow the focused controller's state.
+#[cfg(target_os = "macos")]
 pub fn update_checks(
     output: OutputMode,
     media: MediaMode,
@@ -588,6 +610,7 @@ pub fn update_checks(
 }
 
 /// Checkmarks of View ▸ Skimming.
+#[cfg(target_os = "macos")]
 pub fn update_skim_checks(skimming: bool, audio: bool) {
     MENU.with(|m| {
         if let Some(m) = &*m.borrow() {
@@ -602,6 +625,7 @@ pub fn update_skim_checks(skimming: bool, audio: bool) {
     });
 }
 
+#[cfg(target_os = "macos")]
 struct ViewIvars {
     layer: metal::MetalLayer,
     closed: async_channel::Sender<()>,
@@ -617,6 +641,7 @@ pub enum PaneInput {
     Up([f64; 2]),
     Scroll(f64),
 }
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -663,6 +688,7 @@ define_class!(
         }
     }
 );
+#[cfg(target_os = "macos")]
 impl PopoutView {
     fn pointer(&self, event: &objc2_app_kit::NSEvent, kind: fn([f64; 2]) -> PaneInput) {
         let Some(tx) = &*self.ivars().input.borrow() else {
@@ -705,6 +731,7 @@ impl PopoutView {
 /// publications and transport. It has no audio (the editor's viewer owns
 /// the audio device) and its own display link and output binding, so it
 /// reconfigures independently when dragged to another display.
+#[cfg(target_os = "macos")]
 pub struct Popout {
     pub window: Retained<NSWindow>,
     view: Retained<PopoutView>,
@@ -723,6 +750,7 @@ pub struct Popout {
     /// pane frames its picture as the main viewer does.
     backdrop: Option<Retained<NSView>>,
 }
+#[cfg(target_os = "macos")]
 impl Popout {
     pub fn open(
         device: &metal::DeviceRef,
@@ -996,6 +1024,7 @@ impl Popout {
 }
 
 /// Moves an AppKit window onto screen `index` (automation: display moves).
+#[cfg(target_os = "macos")]
 pub fn move_to_screen(window: &NSWindow, index: usize) -> anyhow::Result<()> {
     let mtm = MainThreadMarker::new().unwrap();
     let screens = objc2_app_kit::NSScreen::screens(mtm);
@@ -1019,6 +1048,7 @@ pub fn move_to_screen(window: &NSWindow, index: usize) -> anyhow::Result<()> {
     Ok(())
 }
 /// Screens with their current and potential EDR headroom (automation).
+#[cfg(target_os = "macos")]
 pub fn screens() -> Vec<serde_json::Value> {
     let mtm = MainThreadMarker::new().unwrap();
     objc2_app_kit::NSScreen::screens(mtm)
@@ -1177,6 +1207,22 @@ impl Controller {
         lines: Vec<OverlayLine>,
         at: Option<crate::gizmo_layer::Placement>,
     ) {
+        #[cfg(windows)]
+        {
+            let host = self.host.borrow();
+            let layer = self.gizmo_layer.get_or_insert(crate::gizmo_layer::GizmoLayer);
+            match at {
+                Some(at) if !lines.is_empty() || !self.gizmo_marks.is_empty() => {
+                    layer.set(&host, &lines, &self.gizmo_marks, at)
+                }
+                _ => layer.clear(&host),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        self.set_gizmos_mac(lines, at);
+    }
+    #[cfg(target_os = "macos")]
+    fn set_gizmos_mac(&mut self, lines: Vec<OverlayLine>, at: Option<crate::gizmo_layer::Placement>) {
         let host = self.host.borrow();
         let Some(parent) = crate::gizmo_layer::layer_of(&host.viewer_view()) else {
             return;
@@ -1206,6 +1252,7 @@ impl Controller {
     /// every viewer of this editor (after any viewer is created or an option
     /// changes).
     pub fn apply_viewer_options(&mut self) {
+        #[cfg(target_os = "macos")]
         let mtm = MainThreadMarker::new().unwrap();
         let popout = self.popout.as_ref().and_then(|p| p.viewer.borrow().clone());
         // Selection gizmos belong to the editing viewer alone.
@@ -1220,7 +1267,11 @@ impl Controller {
         for (viewer, geometry) in geometries {
             let Some(viewer) = viewer else { continue };
             if let Err(e) = viewer
-                .mastering(mtm, self.output_mode.mastering())
+                .mastering(
+                    #[cfg(target_os = "macos")]
+                    mtm,
+                    self.output_mode.mastering(),
+                )
                 .and_then(|_| viewer.media_mode(self.media_mode))
                 .and_then(|_| viewer.quality(self.quality))
                 .and_then(|_| viewer.focus_group(self.focus_group.clone()))
@@ -1246,8 +1297,16 @@ impl Controller {
             cx.notify();
             return;
         }
+        #[cfg(target_os = "macos")]
         let title = format!("{} — Viewer", self.host.borrow().window.title());
-        match Popout::open(&self.engine.metal_device(), &title) {
+        #[cfg(target_os = "macos")]
+        let opened = Popout::open(&self.engine.metal_device(), &title);
+        #[cfg(windows)]
+        let opened = {
+            let title = format!("{} — Viewer", self.host.borrow().chrome.borrow().document.0);
+            Popout::open(&title, cx)
+        };
+        match opened {
             Ok((popout, closed)) => {
                 self.popout = Some(popout);
                 self.rebuild_popout_viewer();

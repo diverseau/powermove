@@ -642,7 +642,7 @@ impl FormView {
                     .rounded(px((h - 2.) / 2.))
                     .bg(rgb(0xffffff))
                     .shadow(vec![BoxShadow {
-                        color: hsla(0., 0., 0., 0.25),
+                        color: hsla(0., 0., 0., 0.25).into(),
                         offset: point(px(0.), px(0.5)),
                         blur_radius: px(1.5),
                         spread_radius: px(0.),

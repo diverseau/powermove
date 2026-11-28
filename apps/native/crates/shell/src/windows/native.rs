@@ -302,6 +302,71 @@ impl NativeWindow {
     }
 }
 
+/// The `NSWindow` calls shared code makes, with their Win32 meaning, so a
+/// host's window answers as on macOS.
+#[allow(non_snake_case)]
+impl NativeWindow {
+    /// The active window of the app (it takes the keyboard).
+    pub fn isKeyWindow(&self) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+        // SAFETY: a plain query.
+        unsafe { GetActiveWindow() as isize == self.hwnd }
+    }
+    /// Shown on screen (minimized windows are shown too, as AppKit's).
+    pub fn isVisible(&self) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        // SAFETY: a plain query; a stale handle answers false.
+        unsafe { IsWindowVisible(self.hwnd as _) != 0 }
+    }
+    /// The window's sheet, while it shows one (the window itself stands
+    /// for it: [`Self::endSheet`] ends whatever sheet it holds).
+    pub fn attachedSheet(&self) -> Option<std::rc::Rc<NativeWindow>> {
+        crate::sheet::attached(self).then(|| std::rc::Rc::new(*self))
+    }
+    /// Ends the window's sheets, each answered as dismissed.
+    pub fn endSheet(&self, _sheet: &NativeWindow) {
+        crate::sheet::end(self);
+    }
+    pub fn endSheet_returnCode(&self, sheet: &NativeWindow, _code: isize) {
+        self.endSheet(sheet);
+    }
+    /// Brings the window forward and gives it the keyboard.
+    pub fn makeKeyAndOrderFront(&self, _sender: Option<&()>) {
+        bring_forward(self);
+    }
+    pub fn makeKeyWindow(&self) {
+        bring_forward(self);
+    }
+    /// Hides the window.
+    pub fn orderOut(&self, _sender: Option<&()>) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        // SAFETY: the window's own handle.
+        unsafe { ShowWindow(self.hwnd as _, SW_HIDE) };
+    }
+    /// The window that owns this one (a sheet's or a panel's editor).
+    pub fn parentWindow(&self) -> Option<std::rc::Rc<NativeWindow>> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow};
+        // SAFETY: a plain query.
+        let owner = unsafe { GetWindow(self.hwnd as _, GW_OWNER) } as isize;
+        (owner != 0).then(|| std::rc::Rc::new(NativeWindow::from_hwnd(owner)))
+    }
+    /// The window's title.
+    pub fn title(&self) -> String {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
+        // SAFETY: the buffer holds the length asked for and its terminator.
+        unsafe {
+            let len = GetWindowTextLengthW(self.hwnd as _).max(0) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let n = GetWindowTextW(self.hwnd as _, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            String::from_utf16_lossy(&buf[..n])
+        }
+    }
+    /// The window's identity across the system (`windowNumber`).
+    pub fn windowNumber(&self) -> isize {
+        self.hwnd
+    }
+}
+
 /// Whether `window` shows on screen (not minimized).
 pub fn window_shown(window: &gpui::Window) -> bool {
     NativeWindow::of(window).is_some_and(|w| w.is_visible())
@@ -352,6 +417,8 @@ pub struct Host {
     /// The outline just outside the composition frame (colour, width in
     /// points), when the comp cannot be told from the surround.
     pub viewer_outline: Cell<Option<(u32, f32)>>,
+    /// The viewer's outline and handles, in the viewer slot's points.
+    pub gizmo: RefCell<Vec<crate::transport::GizmoShape>>,
     /// The picture standing in for the viewer's first frame (the frame it
     /// last showed), fitted into the viewer's frame.
     pub viewer_placeholder: RefCell<Option<std::sync::Arc<gpui::RenderImage>>>,
@@ -438,6 +505,7 @@ impl Host {
             transport: Default::default(),
             transport_only: Cell::new(false),
             viewer_outline: Cell::new(None),
+            gizmo: RefCell::new(Vec::new()),
             viewer_placeholder: RefCell::new(None),
             tokens: t,
             contributed_choices: vec![],
@@ -639,6 +707,23 @@ impl Host {
     /// A fresh viewer layer in place of the current one.
     pub fn renew_viewer_visual(&self) {
         self.viewer.renew(self.window.hwnd());
+    }
+    /// Shows the viewer's gizmo from the next frame, asking for that frame
+    /// (the workspace drawn from its cache).
+    pub fn set_gizmo(&self, shapes: Vec<crate::transport::GizmoShape>) {
+        {
+            let mut shown = self.gizmo.borrow_mut();
+            if *shown == shapes {
+                return;
+            }
+            *shown = shapes;
+        }
+        self.transport_only.set(true);
+        if let Some(window) = self.window.handle() {
+            defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.refresh());
+            });
+        }
     }
     /// Shows `transport` over the content from the next frame; returns
     /// whether it changed (the caller asks for that frame).

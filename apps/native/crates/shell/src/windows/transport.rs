@@ -172,6 +172,91 @@ fn pin(x: f32, y: f32, d: f32) -> Option<Path<Pixels>> {
     path.build().ok()
 }
 
+/// A piece of the viewer's gizmo, in the viewer slot's points (y down).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum GizmoDraw {
+    Rect([f32; 4]),
+    Ellipse([f32; 4]),
+    Line([f32; 4]),
+    Triangle([f32; 6]),
+}
+
+/// One paint of the gizmo (a shape layer on macOS): its fill and stroke
+/// (sRGB, straight alpha), the stroke's width, and what it draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GizmoShape {
+    pub fill: Option<[f32; 4]>,
+    pub stroke: Option<[f32; 4]>,
+    pub width: f32,
+    pub draws: Vec<GizmoDraw>,
+}
+
+fn colour([r, g, b, a]: [f32; 4]) -> Rgba {
+    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u32;
+    rgba(byte(r) << 16 | byte(g) << 8 | byte(b), a)
+}
+
+/// Paints the gizmo's shapes bottom to top, inside the viewer's `slot`
+/// (window points), strokes centred on their paths as Core Animation's.
+pub fn paint_gizmo(shapes: &[GizmoShape], slot: [f32; 4], window: &mut Window, _cx: &mut App) {
+    if shapes.is_empty() {
+        return;
+    }
+    let (ox, oy) = (slot[0], slot[1]);
+    let p = |x: f32, y: f32| point(px(ox + x), px(oy + y));
+    let mask = ContentMask { bounds: bounds(slot), ..Default::default() };
+    window.with_content_mask(Some(mask), |window| {
+        for shape in shapes {
+            let half = shape.width / 2.;
+            for draw in &shape.draws {
+                match *draw {
+                    GizmoDraw::Rect([x, y, w, h]) | GizmoDraw::Ellipse([x, y, w, h]) => {
+                        let round = matches!(draw, GizmoDraw::Ellipse(_));
+                        let radius = |r: f32| if round { r / 2. } else { 0. };
+                        if let Some(inside) = shape.fill {
+                            window.paint_quad(rounded(
+                                fill(bounds([ox + x, oy + y, w, h]), colour(inside)),
+                                radius(w.min(h)),
+                            ));
+                        }
+                        if let Some(stroke) = shape.stroke.filter(|_| shape.width > 0.) {
+                            let (sw, sh) = (w + shape.width, h + shape.width);
+                            window.paint_quad(PaintQuad {
+                                border_widths: Edges::all(px(shape.width)),
+                                border_color: colour(stroke).into(),
+                                ..rounded(
+                                    PaintQuad::new(bounds([ox + x - half, oy + y - half, sw, sh])),
+                                    radius(sw.min(sh)),
+                                )
+                            });
+                        }
+                    }
+                    GizmoDraw::Line([x0, y0, x1, y1]) => {
+                        if let Some(stroke) = shape.stroke {
+                            let mut path = PathBuilder::stroke(px(shape.width.max(0.5)));
+                            path.move_to(p(x0, y0));
+                            path.line_to(p(x1, y1));
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, colour(stroke));
+                            }
+                        }
+                    }
+                    GizmoDraw::Triangle([x0, y0, x1, y1, x2, y2]) => {
+                        let mut path = PathBuilder::fill();
+                        path.move_to(p(x0, y0));
+                        path.line_to(p(x1, y1));
+                        path.line_to(p(x2, y2));
+                        path.close();
+                        if let (Some(inside), Ok(path)) = (shape.fill.or(shape.stroke), path.build()) {
+                            window.paint_path(path, colour(inside));
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// `image` fitted into the viewer's `frame` (its aspect kept), inside the
 /// viewer's `slot` (window points).
 pub fn paint_placeholder(image: &Arc<RenderImage>, frame: [f32; 4], slot: [f32; 4], window: &mut Window) {

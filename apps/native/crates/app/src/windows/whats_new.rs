@@ -362,7 +362,9 @@ impl Render for WhatsNew {
                 .text_color(rgb(c.muted))
                 .active(|s| s.opacity(0.6))
                 .child(notes)
-                .on_click(move |_, _, _| crate::platform::open_url(&url)),
+                .on_click(move |_, _, _| {
+                    crate::platform::open_url(&url);
+                }),
         );
         // A push button's frame holds a 22pt bezel inset 6pt each side.
         let frame_w = (line_width("Continue", ts.sm, FontWeight::MEDIUM, window) + 32.).max(88.);
