@@ -27,6 +27,11 @@ symphonia = { version = "=0.6.0", default-features = false, features = ["mp3"] }
 symphonia-core = "=0.6.0"
 symphonia-bundle-mp3 = "=0.6.0"
 
+[target.'cfg(windows)'.dependencies]
+# The host clock (QueryPerformanceCounter, src/clock.rs) and loading a
+# Chromium FFmpeg by path (src/chromium.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Performance", "Win32_System_LibraryLoader"] }
+
 [features]
 # Test hooks on production types (an artificial decode delay); off in the
 # app. The crate's own tests turn it on through the dev-dependency below.

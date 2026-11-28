@@ -3,7 +3,6 @@
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
-use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
@@ -687,7 +686,7 @@ impl Drop for ChildGuard {
             return;
         }
         // SIGCONT lets a stopped VideoToolbox process exit on macOS.
-        unsafe { libc::kill(self.child.id() as i32, libc::SIGCONT) };
+        let _ = crate::os::pause(&self.child, false);
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -734,7 +733,7 @@ fn transcode(
                 estimated_output_bytes(recipe, manifest.frames.len() as u64),
             )?;
         } else {
-            symlink(&frame.path, target)?;
+            crate::os::stage_frame(&frame.path, &target)?;
         }
     }
     let pattern = staged.path().join(format!("frame-%09d.{ext}"));
@@ -892,14 +891,7 @@ fn transcode(
             last_reason = reason;
         }
         if stopped != reason.is_some() {
-            let signal = if reason.is_some() {
-                libc::SIGSTOP
-            } else {
-                libc::SIGCONT
-            };
-            if unsafe { libc::kill(child.child.id() as i32, signal) } != 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
+            crate::os::pause(&child.child, reason.is_some())?;
             stopped = reason.is_some();
         }
         thread::sleep(Duration::from_millis(200));

@@ -15,6 +15,7 @@
 //! * [`image`]: still image readers (ImageIO, the `image` crate, OpenEXR).
 //! * [`audio`]: streaming audio decode to program samples (section 16).
 
+#[cfg(target_os = "macos")]
 pub mod apple;
 pub mod audio;
 pub mod cache;
@@ -30,6 +31,7 @@ pub mod image;
 pub mod index;
 pub mod interlace;
 pub mod interpret;
+pub mod os;
 pub mod pool;
 pub mod preview;
 pub mod probe;

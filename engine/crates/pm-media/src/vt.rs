@@ -14,14 +14,23 @@
 //! buffer is checked against the request. Sessions are reused across seeks;
 //! each seek first submits an end-of-sequence sample (S6 finding 1).
 
+#[cfg(target_os = "macos")]
 use crate::apple::cf::*;
+#[cfg(target_os = "macos")]
 use crate::error::{MediaError, Result};
+#[cfg(target_os = "macos")]
 use crate::ff::{CodecInfo, Packet};
+#[cfg(target_os = "macos")]
 use crate::frame::{CvBuffer, DecodedFrame, Pixels, corevideo_format, fourcc::*};
+#[cfg(target_os = "macos")]
 use crate::index::FrameIndex;
+#[cfg(target_os = "macos")]
 use pm_time::Rational;
+#[cfg(target_os = "macos")]
 use std::ffi::c_void;
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "macos")]
 use std::sync::{Arc, Mutex, Once};
 
 /// What a decoded frame is for: ProRes 422 decodes to 16-bit `v216` when it
@@ -36,6 +45,7 @@ pub enum DecodePurpose {
 /// Sample description extension atoms: (type, payload).
 pub type Atoms = Vec<([u8; 4], Vec<u8>)>;
 
+#[cfg(target_os = "macos")]
 /// How a stream decodes through VideoToolbox.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +76,7 @@ pub struct VtConfig {
     pub prores_header: bool,
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn init() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe { VTRegisterProfessionalVideoWorkflowVideoDecoders() });
@@ -76,6 +87,7 @@ pub fn is_prores_fourcc(f: &[u8; 4]) -> bool {
     matches!(f, b"apch" | b"apcn" | b"apcs" | b"apco" | b"ap4h" | b"ap4x")
 }
 
+#[cfg(target_os = "macos")]
 impl VtConfig {
     /// Chooses the VideoToolbox codec, configuration atoms, and output
     /// format, or says why VideoToolbox is not the backend for this stream.
@@ -237,6 +249,7 @@ pub fn prores_fourcc(profile: i32) -> [u8; 4] {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// Parameter-set NAL units from an hvcC (every array) or avcC (SPS, PPS).
 fn parameter_sets(codec: u32, cfg: &[u8]) -> Option<Vec<&[u8]>> {
     let mut out = vec![];
@@ -270,6 +283,7 @@ fn parameter_sets(codec: u32, cfg: &[u8]) -> Option<Vec<&[u8]>> {
     (!out.is_empty()).then_some(out)
 }
 
+#[cfg(target_os = "macos")]
 /// The CoreMedia format description. H.264 and HEVC go through
 /// `CMVideoFormatDescriptionCreateFrom{H264,HEVC}ParameterSets`, which
 /// derives what AVFoundation derives from the bitstream: chroma siting, field
@@ -435,6 +449,7 @@ pub fn annexb_nals(b: &[u8]) -> Vec<&[u8]> {
     out
 }
 
+#[cfg(target_os = "macos")]
 fn annexb_to_avcc(extradata: &[u8]) -> Result<Vec<u8>> {
     let nals = annexb_nals(extradata);
     let sps: Vec<&[u8]> = nals.iter().copied().filter(|n| n[0] & 0x1F == 7).collect();
@@ -478,18 +493,23 @@ pub fn annexb_to_length_prefixed(b: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(target_os = "macos")]
 /// One output callback: (status, info flags, buffer, presentation time value).
 type Output = (OSStatus, u32, Option<Cf>, CMTime);
 
+#[cfg(target_os = "macos")]
 struct Collector {
     frames: Mutex<Vec<Output>>,
     eos_callbacks: AtomicUsize,
 }
 
+#[cfg(target_os = "macos")]
 /// `sourceFrameRefCon` of end-of-sequence samples.
 const EOS_REFCON: usize = 1;
+#[cfg(target_os = "macos")]
 const ASYNC: u32 = 1; // kVTDecodeFrame_EnableAsynchronousDecompression
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" fn on_output(
     refcon: *mut c_void,
     src: *mut c_void,
@@ -510,12 +530,14 @@ unsafe extern "C" fn on_output(
     c.frames.lock().unwrap().push((status, flags, buf, pts));
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NalKind {
     H264,
     Hevc,
 }
 
+#[cfg(target_os = "macos")]
 /// One VideoToolbox decompression session.
 pub struct VtDecoder {
     session: VTDecompressionSessionRef,
@@ -535,8 +557,10 @@ pub struct VtDecoder {
     pub failures: Vec<(i64, OSStatus)>,
 }
 
+#[cfg(target_os = "macos")]
 unsafe impl Send for VtDecoder {}
 
+#[cfg(target_os = "macos")]
 impl VtDecoder {
     /// `allow_hardware` false asks for VideoToolbox's software decoder
     /// (when the hardware arbiter has no session to give).
@@ -815,6 +839,7 @@ impl VtDecoder {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl VtDecoder {
     /// Invalidates the session the way a GPU reset or a sleep and wake
     /// does: every later sample fails with `kVTInvalidSessionErr`. For
@@ -825,6 +850,7 @@ impl VtDecoder {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl Drop for VtDecoder {
     fn drop(&mut self) {
         unsafe {
@@ -835,7 +861,7 @@ impl Drop for VtDecoder {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 

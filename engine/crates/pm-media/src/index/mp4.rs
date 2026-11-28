@@ -6,7 +6,7 @@ use super::{CodecConfig, Cur, EditFacts, Frame, FrameIndex, IndexSource, IndexSt
 use crate::error::{MediaError, Result};
 use pm_time::Rational;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::Path;
 
 /// A top-level box: type, file offset of its header, header length, total size.

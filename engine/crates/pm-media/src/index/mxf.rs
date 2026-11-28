@@ -10,7 +10,7 @@ use super::{CodecConfig, Frame, FrameIndex, IndexSource, IndexStats, Loc, Sample
 use crate::error::{MediaError, Result};
 use pm_time::Rational;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::Path;
 
 const UL_PREFIX: [u8; 4] = [0x06, 0x0E, 0x2B, 0x34];

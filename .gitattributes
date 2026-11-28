@@ -1,2 +1,5 @@
+# LF in every checkout, Windows included: the build scripts, shader sources
+# and text fixtures are read byte for byte.
+* text=auto eol=lf
 *.bgra binary
 *.rgba binary

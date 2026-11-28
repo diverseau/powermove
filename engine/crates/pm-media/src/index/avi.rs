@@ -7,7 +7,7 @@ use super::{CodecConfig, Frame, FrameIndex, IndexSource, IndexStats, Loc, Sample
 use crate::error::{MediaError, Result};
 use pm_time::Rational;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::Path;
 
 fn le32(b: &[u8]) -> u32 {

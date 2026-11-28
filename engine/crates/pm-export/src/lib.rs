@@ -21,31 +21,31 @@
 //!   offline mix, and the encoder above.
 
 pub mod atomic;
-#[cfg(all(feature = "engine", target_os = "macos"))]
+#[cfg(feature = "engine")]
 pub mod chroma_policy;
 pub mod convert;
 pub mod dither;
 pub mod evidence;
-#[cfg(all(feature = "engine", target_os = "macos"))]
+#[cfg(feature = "engine")]
 pub mod gpu_time;
 pub mod hdr;
 pub mod mp4box;
 pub(crate) mod par;
 pub mod pipeline;
 pub mod png;
-#[cfg(all(feature = "engine", target_os = "macos"))]
+#[cfg(feature = "engine")]
 pub mod raster;
-#[cfg(all(feature = "engine", target_os = "macos"))]
+#[cfg(feature = "engine")]
 mod readback;
 pub mod render;
 pub mod schedule;
 pub mod settings;
 pub mod software;
-#[cfg(all(feature = "engine", target_os = "macos"))]
+#[cfg(feature = "engine")]
 pub mod stills;
 pub mod timescale;
 pub mod verify;
-#[cfg(all(feature = "engine", target_os = "macos"))]
+#[cfg(feature = "engine")]
 pub mod webm;
 
 #[cfg(all(feature = "engine", target_os = "macos"))]
@@ -72,7 +72,7 @@ pub enum OutputSink {
     VideoToolbox(Box<mac::VideoToolboxSink>),
     /// libvpx encodes on the calling thread, so it runs one frame behind
     /// the conversion.
-    #[cfg(all(feature = "engine", target_os = "macos"))]
+    #[cfg(feature = "engine")]
     Webm(Box<pipeline::Overlapped<webm::WebmSink>>),
     Software(Box<software::SoftwareSink>),
     Png(Box<png::PngSink>),
@@ -99,13 +99,13 @@ impl OutputSink {
                 }
             }
             Container::Webm => {
-                #[cfg(all(feature = "engine", target_os = "macos"))]
+                #[cfg(feature = "engine")]
                 {
                     Ok(OutputSink::Webm(Box::new(pipeline::Overlapped::new(
                         webm::WebmSink::new(spec)?,
                     )?)))
                 }
-                #[cfg(not(all(feature = "engine", target_os = "macos")))]
+                #[cfg(not(feature = "engine"))]
                 {
                     Ok(OutputSink::Software(Box::new(software::SoftwareSink::new(
                         spec,
@@ -126,7 +126,7 @@ impl Sink for OutputSink {
         match self {
             #[cfg(all(feature = "engine", target_os = "macos"))]
             OutputSink::VideoToolbox(s) => s.video(index, input),
-            #[cfg(all(feature = "engine", target_os = "macos"))]
+            #[cfg(feature = "engine")]
             OutputSink::Webm(s) => s.video(index, input),
             OutputSink::Software(s) => s.video(index, input),
             OutputSink::Png(s) => s.video(index, input),
@@ -137,7 +137,7 @@ impl Sink for OutputSink {
         match self {
             #[cfg(all(feature = "engine", target_os = "macos"))]
             OutputSink::VideoToolbox(s) => s.video(index, &input),
-            #[cfg(all(feature = "engine", target_os = "macos"))]
+            #[cfg(feature = "engine")]
             OutputSink::Webm(s) => s.video_owned(index, input),
             OutputSink::Software(s) => s.video_owned(index, input),
             OutputSink::Png(s) => s.video(index, &input),
@@ -148,7 +148,7 @@ impl Sink for OutputSink {
         match self {
             #[cfg(all(feature = "engine", target_os = "macos"))]
             OutputSink::VideoToolbox(s) => s.audio(interleaved),
-            #[cfg(all(feature = "engine", target_os = "macos"))]
+            #[cfg(feature = "engine")]
             OutputSink::Webm(s) => s.audio(interleaved),
             OutputSink::Software(s) => s.audio(interleaved),
             OutputSink::Png(s) => s.audio(interleaved),
@@ -167,7 +167,7 @@ impl Sink for OutputSink {
         match self {
             #[cfg(all(feature = "engine", target_os = "macos"))]
             OutputSink::VideoToolbox(s) => s.finish(),
-            #[cfg(all(feature = "engine", target_os = "macos"))]
+            #[cfg(feature = "engine")]
             OutputSink::Webm(s) => s.finish(),
             OutputSink::Software(s) => s.finish(),
             OutputSink::Png(s) => s.finish(),
@@ -192,7 +192,7 @@ impl Sink for OutputSink {
         match self {
             #[cfg(all(feature = "engine", target_os = "macos"))]
             OutputSink::VideoToolbox(s) => s.finish_with_cancel(cancel),
-            #[cfg(all(feature = "engine", target_os = "macos"))]
+            #[cfg(feature = "engine")]
             OutputSink::Webm(s) => s.finish_with_cancel(cancel),
             OutputSink::Software(s) => s.finish_with_cancel(cancel),
             OutputSink::Png(s) => s.finish_with_cancel(cancel),

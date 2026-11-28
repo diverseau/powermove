@@ -5,7 +5,7 @@
 use crate::index::mp4::{Movie, TrackSelect, child, children};
 use serde::Serialize;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

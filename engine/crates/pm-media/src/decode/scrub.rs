@@ -726,9 +726,7 @@ impl Shared {
     }
 
     fn run(self: Arc<Self>) {
-        unsafe {
-            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
-        }
+        crate::os::set_thread_qos(crate::os::Qos::UserInteractive);
         while let Some(job) = self.next_job() {
             let n = job.frame();
             let mut passed_over = false;

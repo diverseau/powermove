@@ -27,7 +27,7 @@ use crate::error::{MediaError, Result};
 use pm_time::Rational;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::Path;
 
 /// Where a sample's bytes are.

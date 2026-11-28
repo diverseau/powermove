@@ -666,8 +666,16 @@ fn video_probe(path: &Path, input: &Input, v: usize) -> Result<(VideoProbe, Fram
     ))
 }
 
+/// HEVC with alpha off macOS: not detected yet (VideoToolbox derives it
+/// from the alpha channel information SEI).
+#[cfg(not(target_os = "macos"))]
+fn hevc_alpha_mode(_info: &CodecInfo, _idx: &FrameIndex) -> Option<AlphaMode> {
+    None
+}
+
 /// HEVC with alpha: VideoToolbox's `AlphaChannelMode` format extension
 /// (derived from the bitstream's alpha channel information SEI).
+#[cfg(target_os = "macos")]
 fn hevc_alpha_mode(info: &CodecInfo, idx: &FrameIndex) -> Option<AlphaMode> {
     use crate::apple::cf::*;
     if info.codec != "hevc" {
@@ -788,12 +796,12 @@ fn decode_cost(info: &CodecInfo, idx: &FrameIndex, intra_only: bool) -> DecodeCo
             .fourcc
             .map(u32::from_be_bytes)
             .unwrap_or(match info.codec.as_str() {
-                "h264" => crate::apple::cf::fcc(b"avc1"),
-                "hevc" => crate::apple::cf::fcc(b"hvc1"),
-                "av1" => crate::apple::cf::fcc(b"av01"),
+                "h264" => crate::frame::fourcc::fcc(b"avc1"),
+                "hevc" => crate::frame::fourcc::fcc(b"hvc1"),
+                "av1" => crate::frame::fourcc::fcc(b"av01"),
                 _ => 0,
             });
-        f != 0 && unsafe { crate::apple::cf::VTIsHardwareDecodeSupported(f) } != 0
+        f != 0 && vt_hardware(f)
     };
     let syncs: Vec<usize> = (0..idx.samples.len())
         .filter(|&k| idx.samples[k].key)
@@ -925,4 +933,15 @@ mod tests {
         );
         assert_eq!(field_info(&info(0), None).order, FieldOrder::Unknown);
     }
+}
+
+/// Whether VideoToolbox has a hardware decoder for the codec `fourcc`.
+#[cfg(target_os = "macos")]
+fn vt_hardware(fourcc: u32) -> bool {
+    unsafe { crate::apple::cf::VTIsHardwareDecodeSupported(fourcc) != 0 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn vt_hardware(_fourcc: u32) -> bool {
+    false
 }

@@ -16,6 +16,7 @@ pub mod animation;
 pub mod avif;
 pub mod exr;
 pub mod icc;
+#[cfg_attr(not(target_os = "macos"), path = "imageio_portable.rs")]
 pub mod imageio;
 pub mod jpeg;
 pub mod png_color;
@@ -516,8 +517,9 @@ pub fn ffmpeg_still(path: &Path, pool: &FramePool) -> Result<StillImage> {
         v => u8::try_from(v).unwrap_or(255),
     };
     let cicp = [
-        tagged(info.color_primaries, 1),
-        tagged(info.color_trc, 13),
+        // FFmpeg's enums are unsigned with clang's Darwin ABI, int with MSVC's.
+        tagged(info.color_primaries as u32, 1),
+        tagged(info.color_trc as u32, 13),
         0,
         1,
     ];

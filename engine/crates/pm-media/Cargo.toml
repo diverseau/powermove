@@ -28,6 +28,16 @@ resvg = { version = "0.48", default-features = false, features = ["text", "syste
 # UTF-8 only).
 encoding_rs = "0.8"
 
+# ImageIO and ColorSync's work off macOS (src/image/imageio_portable.rs):
+# ICC conversion into extended linear sRGB, and TGA (an ImageIO format).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+moxcms = { version = "0.8", features = ["extended_range"] }
+
+[target.'cfg(windows)'.dependencies]
+# Worker thread priority (src/os.rs).
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+image = { version = "0.25", default-features = false, features = ["tga"] }
+
 [dev-dependencies]
 pm-color = { path = "../pm-color" }
 tempfile = "3.27"

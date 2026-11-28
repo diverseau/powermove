@@ -50,7 +50,7 @@ impl Drop for Slot {
     fn drop(&mut self) {
         // The GPU wrapper (an MTLBuffer over this memory) is released first.
         self.gpu.get_mut().unwrap().take();
-        unsafe { libc::free(self.ptr as *mut libc::c_void) }
+        unsafe { crate::os::free_aligned(self.ptr) }
     }
 }
 
@@ -223,17 +223,17 @@ impl FramePool {
                 g.free.swap_remove(i)
             }
             None => {
-                let mut p: *mut libc::c_void = std::ptr::null_mut();
-                if unsafe { libc::posix_memalign(&mut p, PAGE, len) } != 0 || p.is_null() {
+                let p = unsafe { crate::os::alloc_aligned(len, PAGE) };
+                if p.is_null() {
                     return Err(MediaError::OutOfMemory(len));
                 }
                 if self.0.zero_new {
-                    unsafe { std::ptr::write_bytes(p as *mut u8, 0, len) };
+                    unsafe { std::ptr::write_bytes(p, 0, len) };
                 }
                 g.allocated += 1;
                 g.bytes += len;
                 Arc::new(Slot {
-                    ptr: p as *mut u8,
+                    ptr: p,
                     len,
                     gpu: Mutex::new(None),
                 })

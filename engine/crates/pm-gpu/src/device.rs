@@ -1,7 +1,7 @@
 //! The engine's wgpu device (plan section 8, "Device").
 //!
-//! One [`Gpu`] per engine process: a Metal device on the high-performance
-//! adapter with the features the render graph needs. `rgba32float`
+//! One [`Gpu`] per engine process: a Metal device (DirectX 12 on Windows)
+//! on the high-performance adapter with the features the render graph needs. `rgba32float`
 //! filtering and blending (32-bit precision) are requested when the adapter
 //! has them (S2: every reference machine reports both); without them
 //! 32-bit precision is unavailable and [`Gpu::supports_precision`] says so.
@@ -11,7 +11,7 @@ use pm_protocol::interop::AdapterIdentity;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
-    #[error("no Metal adapter: {0}")]
+    #[error("no {backend} adapter: {0}", backend = backend_name())]
     Adapter(String),
     #[error("device request failed: {0}")]
     Device(String),
@@ -26,6 +26,8 @@ pub struct Gpu {
     pub info: wgpu::AdapterInfo,
     /// The Metal `registryID`, used to match Chromium's GPU process.
     pub registry_id: Option<u64>,
+    /// The DXGI adapter LUID on Windows, as `high:low` hex text.
+    pub luid: Option<String>,
     pub limits: wgpu::Limits,
 }
 
@@ -47,10 +49,10 @@ pub fn optional_features() -> wgpu::Features {
 }
 
 impl Gpu {
-    /// A device on the high-performance Metal adapter.
+    /// A device on the high-performance Metal (DirectX 12) adapter.
     pub fn new(label: &str) -> Result<Gpu, DeviceError> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = wgpu::Backends::METAL;
+        desc.backends = backend();
         let instance = wgpu::Instance::new(desc);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -99,11 +101,13 @@ impl Gpu {
         }))
         .map_err(|e| DeviceError::Device(e.to_string()))?;
         let registry_id = metal_registry_id(&device);
+        let luid = dxgi_luid(&device);
         Ok(Gpu {
             device,
             queue,
             info: adapter.get_info(),
             registry_id,
+            luid,
             limits,
         })
     }
@@ -122,12 +126,16 @@ impl Gpu {
 
     /// The adapter identity of contract 3.
     pub fn adapter_identity(&self) -> AdapterIdentity {
-        match self.registry_id {
-            Some(id) => AdapterIdentity::Metal {
+        match (self.registry_id, &self.luid) {
+            (Some(id), _) => AdapterIdentity::Metal {
                 registry_id: id.to_string(),
                 name: self.info.name.clone(),
             },
-            None => AdapterIdentity::Software,
+            (None, Some(luid)) => AdapterIdentity::Dxgi {
+                luid: luid.clone(),
+                name: self.info.name.clone(),
+            },
+            (None, None) => AdapterIdentity::Software,
         }
     }
 
@@ -135,6 +143,35 @@ impl Gpu {
     pub fn wait_idle(&self) {
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
     }
+}
+
+/// The engine's backend: Metal on macOS, DirectX 12 on Windows.
+pub fn backend() -> wgpu::Backends {
+    if cfg!(windows) {
+        wgpu::Backends::DX12
+    } else {
+        wgpu::Backends::METAL
+    }
+}
+
+pub(crate) fn backend_name() -> &'static str {
+    if cfg!(windows) { "DirectX 12" } else { "Metal" }
+}
+
+#[cfg(windows)]
+fn dxgi_luid(device: &wgpu::Device) -> Option<String> {
+    // SAFETY: the raw device is only read for its adapter LUID.
+    unsafe {
+        device.as_hal::<wgpu_hal::api::Dx12>().map(|hal| {
+            let luid = hal.raw_device().GetAdapterLuid();
+            format!("{:08x}:{:08x}", luid.HighPart as u32, luid.LowPart)
+        })
+    }
+}
+
+#[cfg(not(windows))]
+fn dxgi_luid(_device: &wgpu::Device) -> Option<String> {
+    None
 }
 
 #[cfg(target_os = "macos")]

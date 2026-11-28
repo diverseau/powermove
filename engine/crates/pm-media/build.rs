@@ -13,6 +13,11 @@
 //!   downloads are cached).
 //! * **Apple frameworks**: VideoToolbox, CoreMedia, CoreVideo, CoreFoundation,
 //!   ImageIO, CoreGraphics.
+//!
+//! On Windows FFmpeg is an LGPL shared build (DLLs with MSVC import
+//! libraries) and the static libraries come from vcpkg's
+//! `x64-windows-static-md` triplet; `engine/scripts/windows/setup.ps1`
+//! fetches and builds both into `%LOCALAPPDATA%\powermove-engine`.
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -22,16 +27,35 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").expect("HOME"))
 }
 
+fn windows() -> bool {
+    std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows")
+}
+
+/// `%LOCALAPPDATA%\powermove-engine` (Windows setup, engine/scripts/windows).
+fn windows_cache() -> PathBuf {
+    PathBuf::from(std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA")).join("powermove-engine")
+}
+
 fn ffmpeg_dir() -> PathBuf {
     let dir = std::env::var_os("PM_FFMPEG_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("Library/Caches/powermove-engine/ffmpeg/out"));
-    if !dir.join("include/libavcodec/avcodec.h").is_file()
-        || !dir.join("lib/libavcodec.dylib").exists()
-    {
+        .unwrap_or_else(|| {
+            if windows() {
+                windows_cache().join("ffmpeg")
+            } else {
+                home().join("Library/Caches/powermove-engine/ffmpeg/out")
+            }
+        });
+    let lib = if windows() {
+        "lib/avcodec.lib"
+    } else {
+        "lib/libavcodec.dylib"
+    };
+    if !dir.join("include/libavcodec/avcodec.h").is_file() || !dir.join(lib).exists() {
         panic!(
             "pm-media needs Powermove's FFmpeg build at {} (PM_FFMPEG_DIR). Build it with \
-             engine/third_party/ffmpeg/build.sh and `source engine/env.sh`.",
+             engine/third_party/ffmpeg/build.sh and `source engine/env.sh` \
+             (on Windows: engine/scripts/windows/setup.ps1).",
             dir.display()
         );
     }
@@ -39,6 +63,19 @@ fn ffmpeg_dir() -> PathBuf {
 }
 
 fn native_dir(manifest: &Path) -> PathBuf {
+    if windows() {
+        let dir = std::env::var_os("PM_MEDIA_NATIVE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| windows_cache().join("vcpkg/installed/x64-windows-static-md"));
+        if !dir.join("lib/dav1d.lib").is_file() {
+            panic!(
+                "pm-media needs dav1d, OpenEXRCore and TurboJPEG at {} (PM_MEDIA_NATIVE_DIR). \
+                 Build them with engine/scripts/windows/setup.ps1.",
+                dir.display()
+            );
+        }
+        return dir;
+    }
     let native = manifest.join("native");
     let lock = native.join("sources.lock");
     let script = native.join("build.sh");
@@ -126,27 +163,11 @@ fn main() {
     // put them on the dynamic library path for this crate and its dependents
     // (cargo only does that for search paths inside the target directory).
     let ff = ffmpeg_dir();
-    let ff_lib = out.join("ffmpeg-lib");
-    let _ = std::fs::remove_dir_all(&ff_lib);
-    std::fs::create_dir_all(&ff_lib).unwrap();
-    for entry in std::fs::read_dir(ff.join("lib")).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name.to_string_lossy().ends_with(".dylib") {
-            std::os::unix::fs::symlink(entry.path(), ff_lib.join(&name)).unwrap();
-        }
+    if windows() {
+        link_ffmpeg_windows(&ff, &out);
+    } else {
+        link_ffmpeg_dylibs(&ff, &out);
     }
-    println!("cargo:rustc-link-search=native={}", ff_lib.display());
-    for lib in ["avformat", "avcodec", "avutil", "swscale"] {
-        println!("cargo:rustc-link-lib=dylib={lib}");
-    }
-    // Test and example binaries of this package find the dylibs without the
-    // environment too.
-    println!(
-        "cargo:rustc-link-arg=-Wl,-rpath,{}",
-        ff.join("lib").display()
-    );
-    println!("cargo:ffmpeg_lib={}", ff.join("lib").display());
     let ff_inc = ff.join("include");
     bindings(
         "ffmpeg",
@@ -181,7 +202,16 @@ fn main() {
     println!("cargo:rustc-link-lib=static=dav1d");
     println!("cargo:rustc-link-lib=static=OpenEXRCore-3_5");
     println!("cargo:rustc-link-lib=static=turbojpeg");
-    println!("cargo:rustc-link-lib=dylib=c++");
+    if windows() {
+        // vcpkg builds OpenEXRCore against libdeflate and OpenJPH, and
+        // TurboJPEG against libspng and zlib; MSVC's C++ runtime comes in
+        // through the objects' default libraries.
+        for lib in ["deflatestatic", "openjph.0.32", "spng_static", "libzs"] {
+            println!("cargo:rustc-link-lib=static={lib}");
+        }
+    } else {
+        println!("cargo:rustc-link-lib=dylib=c++");
+    }
     if std::env::var("TARGET").is_ok_and(|target| target.starts_with("x86_64-apple-darwin")) {
         // OpenEXR's Intel target clones use clang's CPU dispatch helpers.
         // Rust's final link suppresses default C libraries; retain the runtime
@@ -222,12 +252,20 @@ fn main() {
 
     bindings(
         "turbojpeg",
-        "#include <stddef.h>\n#include <turbojpeg/turbojpeg.h>\n",
+        if windows() {
+            // vcpkg installs the header at the include root.
+            "#include <stddef.h>\n#include <turbojpeg.h>\n"
+        } else {
+            "#include <stddef.h>\n#include <turbojpeg/turbojpeg.h>\n"
+        },
         &[&inc],
         &["tj.*", "TJ.*"],
         &out,
     );
 
+    if windows() {
+        return;
+    }
     for fw in [
         "CoreFoundation",
         "CoreMedia",
@@ -238,4 +276,58 @@ fn main() {
     ] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
+}
+
+fn link_ffmpeg_dylibs(ff: &Path, out: &Path) {
+    let ff_lib = out.join("ffmpeg-lib");
+    let _ = std::fs::remove_dir_all(&ff_lib);
+    std::fs::create_dir_all(&ff_lib).unwrap();
+    for entry in std::fs::read_dir(ff.join("lib")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(".dylib") {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(entry.path(), ff_lib.join(&name)).unwrap();
+        }
+    }
+    println!("cargo:rustc-link-search=native={}", ff_lib.display());
+    for lib in ["avformat", "avcodec", "avutil", "swscale"] {
+        println!("cargo:rustc-link-lib=dylib={lib}");
+    }
+    // Test and example binaries of this package find the dylibs without the
+    // environment too.
+    println!(
+        "cargo:rustc-link-arg=-Wl,-rpath,{}",
+        ff.join("lib").display()
+    );
+    println!("cargo:ffmpeg_lib={}", ff.join("lib").display());
+}
+
+/// FFmpeg's import libraries, and its DLLs copied beside the binaries cargo
+/// builds (`target/<profile>` and its `deps`, `examples`) so tests, examples
+/// and `cargo run` load them without PATH.
+fn link_ffmpeg_windows(ff: &Path, out: &Path) {
+    println!("cargo:rustc-link-search=native={}", ff.join("lib").display());
+    for lib in ["avformat", "avcodec", "avutil", "swscale"] {
+        println!("cargo:rustc-link-lib=dylib={lib}");
+    }
+    // OUT_DIR is target/<profile>/build/pm-media-<hash>/out.
+    let profile = out.ancestors().nth(3).expect("target profile directory");
+    for dir in [profile.to_path_buf(), profile.join("deps"), profile.join("examples")] {
+        std::fs::create_dir_all(&dir).unwrap();
+        for entry in std::fs::read_dir(ff.join("bin")).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            if name.to_string_lossy().ends_with(".dll") {
+                let to = dir.join(&name);
+                let stale = std::fs::metadata(&to)
+                    .map(|m| m.len() != entry.metadata().unwrap().len())
+                    .unwrap_or(true);
+                if stale {
+                    std::fs::copy(entry.path(), &to).unwrap();
+                }
+            }
+        }
+    }
+    println!("cargo:ffmpeg_lib={}", ff.join("bin").display());
 }

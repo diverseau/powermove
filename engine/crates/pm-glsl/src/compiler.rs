@@ -3,6 +3,12 @@
 //! IPC is an inherited local socket (no listener, source file, or reader
 //! thread). Every I/O uses the same wall deadline. Drop kills and reaps the
 //! worker before its admission permit is released.
+//!
+//! On Windows the worker talks over its standard pipes, which cannot be
+//! polled, so one thread per request does the blocking I/O while the caller
+//! waits on it against the deadline; a job object holds the worker to the
+//! memory and CPU budgets (no children, no desktop or clipboard) and kills it
+//! when the request's handle closes.
 
 use std::io::{Read, Write};
 #[cfg(unix)]
@@ -463,6 +469,215 @@ impl Pool {
     }
 }
 
+/// A job object holding one compiler worker: closing it kills the worker.
+#[cfg(windows)]
+struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateJobObjectW and is closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+#[cfg(windows)]
+impl Job {
+    /// Puts `child` in a new job: `resident_limit` bytes of committed memory,
+    /// the 30 s of CPU the Unix worker's rlimit allows, one process, no UI.
+    fn hold(child: &Child, resident_limit: u64) -> Result<Job, Failure> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        let fail = |what: &str| {
+            process_error(format!(
+                "cannot {what} for pm-glsl-compiler: {}",
+                std::io::Error::last_os_error()
+            ))
+        };
+        // SAFETY: plain Win32 calls on a job handle this function owns and the
+        // child's live process handle; every struct is initialized.
+        unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if handle.is_null() {
+                return Err(fail("create a job object"));
+            }
+            let job = Job(handle);
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
+                | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_PROCESS_TIME
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            limits.BasicLimitInformation.ActiveProcessLimit = 1;
+            // 100 ns units.
+            limits.BasicLimitInformation.PerProcessUserTimeLimit = 30 * 10_000_000;
+            limits.ProcessMemoryLimit = resident_limit.min(usize::MAX as u64) as usize;
+            if SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) == 0
+            {
+                return Err(fail("limit the job"));
+            }
+            let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+                UIRestrictionsClass: JOB_OBJECT_UILIMIT_DESKTOP
+                    | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS
+                    | JOB_OBJECT_UILIMIT_EXITWINDOWS
+                    | JOB_OBJECT_UILIMIT_GLOBALATOMS
+                    | JOB_OBJECT_UILIMIT_HANDLES
+                    | JOB_OBJECT_UILIMIT_READCLIPBOARD
+                    | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS
+                    | JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
+            };
+            if SetInformationJobObject(
+                job.0,
+                JobObjectBasicUIRestrictions,
+                (&ui as *const JOBOBJECT_BASIC_UI_RESTRICTIONS).cast(),
+                size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+            ) == 0
+            {
+                return Err(fail("restrict the job's UI"));
+            }
+            if AssignProcessToJobObject(job.0, child.as_raw_handle()) == 0 {
+                return Err(fail("assign the job"));
+            }
+            Ok(job)
+        }
+    }
+
+    /// Whether a process in the job reached the memory limit.
+    fn hit_memory_limit(&self, resident_limit: u64) -> bool {
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: queries into an initialized struct of the size passed.
+        unsafe {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            QueryInformationJobObject(
+                self.0,
+                JobObjectExtendedLimitInformation,
+                (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                std::ptr::null_mut(),
+            ) != 0
+                && info.PeakProcessMemoryUsed as u64 >= resident_limit
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Pool {
+    pub fn run(&self, request: Request, timeout: Duration) -> Result<Response, Failure> {
+        use std::os::windows::process::CommandExt;
+        static BACKGROUND_SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _background = BACKGROUND
+            .get()
+            .then(|| BACKGROUND_SLOT.lock().unwrap_or_else(|e| e.into_inner()));
+        #[cfg(test)]
+        let _test_guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(test)]
+        TEST_REQUEST_START.set(Some(Instant::now()));
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| process_error("invalid compiler deadline"))?;
+        let _permit = self.admit(deadline)?;
+        let bytes = serde_json::to_vec(&request).map_err(|e| process_error(e.to_string()))?;
+        if bytes.len() > MAX_FRAME {
+            return Err(process_error("compiler request exceeds IPC budget"));
+        }
+        let mut worker = Worker(
+            Command::new(&self.executable)
+                .arg("--glsl-compiler")
+                // No inherited credentials or environment-based compiler
+                // plugins; the system directory only, for the loader.
+                .env_clear()
+                .env(
+                    "SystemRoot",
+                    std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into()),
+                )
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+                .spawn()
+                .map_err(|e| process_error(format!("cannot start pm-glsl-compiler: {e}")))?,
+        );
+        // The worker reads its request before doing anything else, so it is
+        // held before any GLSL reaches it.
+        let job = Job::hold(&worker.0, self.resident_limit)?;
+        let (Some(mut input), Some(mut output)) = (worker.0.stdin.take(), worker.0.stdout.take())
+        else {
+            return Err(process_error("compiler pipes are missing"));
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("pm-glsl-ipc".into())
+            .spawn(move || {
+                let exchange = || -> Result<Vec<u8>, String> {
+                    let w = |e: std::io::Error| format!("compiler IPC write failed: {e}");
+                    input.write_all(&(bytes.len() as u64).to_le_bytes()).map_err(w)?;
+                    input.write_all(&bytes).map_err(w)?;
+                    drop(input);
+                    let r = |e: std::io::Error| match e.kind() {
+                        std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::BrokenPipe => {
+                            "compiler exited without a complete response".to_string()
+                        }
+                        _ => format!("compiler IPC read failed: {e}"),
+                    };
+                    let mut header = [0; 8];
+                    output.read_exact(&mut header).map_err(r)?;
+                    let length = u64::from_le_bytes(header);
+                    if length > MAX_FRAME as u64 {
+                        return Err("compiler response exceeds IPC budget".into());
+                    }
+                    let mut bytes = vec![0; length as usize];
+                    output.read_exact(&mut bytes).map_err(r)?;
+                    Ok(bytes)
+                };
+                let _ = tx.send(exchange());
+            })
+            .map_err(|e| process_error(format!("cannot start compiler IPC: {e}")))?;
+        let deadline_failure = || {
+            Failure::new(
+                FailureStage::Deadline,
+                "GLSL compiler deadline exceeded; worker killed and reaped",
+            )
+        };
+        let bytes = loop {
+            let Some(left) = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+            else {
+                return Err(deadline_failure());
+            };
+            match rx.recv_timeout(left.min(WATCH_INTERVAL)) {
+                Ok(Ok(bytes)) => break bytes,
+                Ok(Err(message)) => {
+                    let _ = worker.0.wait();
+                    if job.hit_memory_limit(self.resident_limit) {
+                        return Err(Failure::new(
+                            FailureStage::CompilerResources,
+                            format!(
+                                "GLSL compiler exceeded {} resident bytes; worker killed and reaped",
+                                self.resident_limit
+                            ),
+                        ));
+                    }
+                    return Err(process_error(message));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(process_error("compiler IPC ended without a response"));
+                }
+            }
+        };
+        let response = serde_json::from_slice::<Result<Response, Failure>>(&bytes)
+            .map_err(|e| process_error(format!("invalid compiler response: {e}")))?;
+        let _ = worker.0.try_wait();
+        response
+    }
+}
+
 pub fn default_pool() -> &'static Pool {
     static POOL: OnceLock<Pool> = OnceLock::new();
     POOL.get_or_init(|| {
@@ -479,7 +694,7 @@ pub fn default_pool() -> &'static Pool {
                 } else {
                     dir
                 };
-                dir.join("pm-glsl-compiler")
+                dir.join(format!("pm-glsl-compiler{}", std::env::consts::EXE_SUFFIX))
             });
         let pool = Pool::new(executable, PROCESS_SLOTS);
         if cfg!(feature = "test-admission") {
@@ -789,7 +1004,19 @@ fn resource_limits() -> std::io::Result<()> {
     }
     Ok(())
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+/// The parent's job object holds the CPU and memory budgets; the worker
+/// only turns off crash dialogs (no Windows Error Reporting report holding
+/// private GLSL).
+#[cfg(windows)]
+fn resource_limits() -> std::io::Result<()> {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+    };
+    // SAFETY: sets this process's error mode; no pointers involved.
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
+    Ok(())
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn resource_limits() -> std::io::Result<()> {
     Err(std::io::Error::other(
         "GLSL compiler OS resource limits require macOS or Linux",

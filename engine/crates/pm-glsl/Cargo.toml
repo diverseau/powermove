@@ -34,6 +34,11 @@ test-admission = []
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# The compiler worker's job object (memory, CPU time, no children, no UI) and
+# its error mode (src/compiler.rs).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug"] }
+
 [[example]]
 name = "inventory"
 required-features = ["macos-inventory"]

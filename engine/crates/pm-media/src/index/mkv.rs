@@ -6,7 +6,7 @@ use super::{CodecConfig, FrameIndex, IndexSource, IndexStats, Loc, Sample};
 use crate::error::{MediaError, Result};
 use pm_time::Rational;
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::os::FileExt;
 use std::path::Path;
 
 const EBML: u32 = 0x1A45_DFA3;
