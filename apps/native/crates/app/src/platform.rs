@@ -1,5 +1,7 @@
 //! AppKit sheets are asynchronous. No modal run loop or UI-thread file IO.
 pub use objc2::rc::Retained;
+/// The GPU device the app's layers start with.
+pub type GpuDevice = metal::Device;
 use objc2::{MainThreadMarker, MainThreadOnly};
 pub use objc2_app_kit::NSWindow;
 use objc2_app_kit::*;

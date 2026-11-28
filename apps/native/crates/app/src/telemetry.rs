@@ -11,7 +11,7 @@ pub fn init(
     profile: &Path,
     info_plist: Option<&str>,
     development: bool,
-    device: &metal::Device,
+    device: &crate::platform::GpuDevice,
 ) -> pm_telemetry::Mode {
     let marked = info_plist.is_some_and(|plist| {
         plist.contains("<key>PMRequireProfile</key>") || plist.contains("<key>PMLaneProfile</key>")
@@ -23,6 +23,17 @@ pub fn init(
         let end = after[start..].find("</string>")?;
         Some(after[start..start + end].trim().to_owned())
     };
+    #[cfg(windows)]
+    let displays = {
+        use windows_sys::Win32::UI::{
+            HiDpi::GetDpiForSystem,
+            WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS},
+        };
+        // SAFETY: plain queries.
+        let (count, dpi) = unsafe { (GetSystemMetrics(SM_CMONITORS), GetDpiForSystem()) };
+        (count.max(1) as u32, (dpi.max(96) as f32) / 96.)
+    };
+    #[cfg(target_os = "macos")]
     let displays = objc2::MainThreadMarker::new()
         .map(|mtm| {
             let screens = objc2_app_kit::NSScreen::screens(mtm);
@@ -33,7 +44,10 @@ pub fn init(
             (screens.len() as u32, scale)
         })
         .unwrap_or((1, 1.));
+    #[cfg(target_os = "macos")]
     let device = device.clone();
+    #[cfg(windows)]
+    let _ = device;
     pm_telemetry::init(pm_telemetry::Config {
         profile: profile.to_owned(),
         app_version: plist_string("CFBundleShortVersionString")
@@ -44,7 +58,10 @@ pub fn init(
         development: development || marked,
         debug_build: cfg!(debug_assertions),
         displays,
+        #[cfg(target_os = "macos")]
         metal_bytes: Some(std::sync::Arc::new(move || device.current_allocated_size())),
+        #[cfg(windows)]
+        metal_bytes: None,
     })
 }
 

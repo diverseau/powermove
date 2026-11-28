@@ -425,6 +425,8 @@ pub struct Host {
     pub tokens: Tokens,
     /// Commands contributed at runtime, listed in the palette after built-ins.
     pub contributed_choices: Vec<Choice>,
+    /// The palette's recently run commands, listed first.
+    palette_recents: Rc<RefCell<Vec<String>>>,
     pub native_panels: Rc<RefCell<Vec<(String, crate::layout::Rect)>>>,
     pub native_panel_clips: Rc<RefCell<Vec<(String, crate::layout::Rect)>>>,
     pub native_panel_fades: Rc<RefCell<Vec<(String, [f64; 2])>>>,
@@ -509,6 +511,7 @@ impl Host {
             viewer_placeholder: RefCell::new(None),
             tokens: t,
             contributed_choices: vec![],
+            palette_recents: Rc::default(),
             native_panels: Rc::default(),
             native_panel_clips: Rc::default(),
             native_panel_fades: Rc::default(),
@@ -853,8 +856,71 @@ impl Host {
     pub fn select_tool(&self, command: &str) {
         self.chrome.borrow_mut().tool = command.into();
     }
-    pub fn open_palette(&mut self, _state: &MenuState) {
-        not_yet("the command palette");
+    /// The command palette: every menu command, the panels, effects,
+    /// layers and workspaces, searched as on macOS.
+    pub fn open_palette(&mut self, state: &MenuState) {
+        if crate::picker_menu::is_open() {
+            crate::picker_menu::close();
+            return;
+        }
+        let mut choices: Vec<Choice> = crate::menu::palette_rows()
+            .into_iter()
+            .map(|(title, command, label)| Choice::new(label, command).within(title))
+            .map(Choice::with_after_effects_terms)
+            .collect();
+        choices.retain(|c| {
+            !state
+                .disabled
+                .contains(crate::menu::split_palette_command(&c.command).0)
+        });
+        choices.push(Choice::new("Render Pending", "renderPending").within("Export"));
+        for (id, title) in &state.panels {
+            let open = state.open.contains(id);
+            if open && !crate::layout::closable(id) {
+                continue;
+            }
+            choices.push(
+                Choice::new(
+                    format!("{} {title}", if open { "Hide" } else { "Show" }),
+                    format!("panel:toggle:{id}"),
+                )
+                .within("Panels"),
+            );
+        }
+        choices.extend(self.contributed_choices.iter().cloned().map(|c| {
+            if c.category.is_empty() {
+                c.within("Extensions")
+            } else {
+                c
+            }
+        }));
+        choices.extend(state.palette_effects.iter().map(|(id, name)| {
+            Choice::new(
+                format!("Effect · {name}"),
+                crate::menu::palette_command("palette.addEffect", &[serde_json::json!(id)]),
+            )
+            .within("Effect")
+            .on_search()
+        }));
+        choices.extend(state.palette_layers.iter().map(|(id, name)| {
+            Choice::new(
+                name.clone(),
+                crate::menu::palette_command("palette.selectLayer", &[serde_json::json!(id)]),
+            )
+            .within("Layer")
+            .on_search()
+        }));
+        for (id, name, _) in &state.workspaces {
+            choices.push(Choice::new(name.clone(), format!("workspace:{id}")).within("Workspace"));
+        }
+        for (label, command) in [
+            ("Edit Workspace JSON…", "layout:edit"),
+            ("Save Workspace…", "layout:save"),
+            ("Reset Workspace", "layout:reset"),
+        ] {
+            choices.push(Choice::new(label, command).within("Workspace"));
+        }
+        self.open_searchable(None, choices, None, None, None, "Search commands", false, None, true);
     }
     pub fn context_menu(&self, items: &[MenuEntry], x: f32, y: f32) {
         self.context_menu_with_completion(items, x, y, None);
@@ -914,8 +980,89 @@ impl Host {
     pub fn dismiss_transients(&self) {
         self.chrome.borrow_mut().menu = None;
     }
-    pub fn popup(&mut self, _field: bool) {
-        not_yet("the field menu");
+    /// The command palette (`field` false) or the field menu.
+    pub fn popup(&mut self, field: bool) {
+        if !field {
+            if let Some(state) = self.menu_state() {
+                self.open_palette(&state);
+            }
+            return;
+        }
+        if crate::picker_menu::is_open() {
+            crate::picker_menu::close();
+            return;
+        }
+        let choices = ["Position", "Scale", "Rotation", "Opacity"]
+            .iter()
+            .map(|n| Choice::new(*n, format!("field:{n}")))
+            .collect();
+        self.open_searchable(None, choices, None, None, None, "Search fields", false, None, false);
+    }
+    /// Opens the field menu under `anchor` (in `owner`'s content points,
+    /// the editor window's when `None`); `dismiss` is sent if it closes
+    /// with nothing chosen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_menu(
+        &mut self,
+        owner: Option<Rc<NativeWindow>>,
+        choices: Vec<Choice>,
+        anchor: Option<crate::layout::Rect>,
+        _other_triggers: Vec<crate::layout::Rect>,
+        page: Option<usize>,
+        dismiss: Option<String>,
+        placeholder: &str,
+        composer: Option<(crate::transient::ComposerPicker, bool)>,
+    ) {
+        let width = composer.map(|(picker, _)| picker.width());
+        self.open_searchable(owner, choices, anchor, page, dismiss, placeholder, false, width, false);
+    }
+    pub fn open_add_menu(&mut self, choices: Vec<Choice>, anchor: Option<crate::layout::Rect>) {
+        let anchor = anchor.map(|mut anchor| {
+            anchor.x += (anchor.w - ADD_MENU_WIDTH) / 2.;
+            anchor.w = ADD_MENU_WIDTH;
+            anchor
+        });
+        self.open_searchable(None, choices, anchor, None, None, "Search…", true, Some(ADD_MENU_WIDTH), false);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn open_searchable(
+        &mut self,
+        owner: Option<Rc<NativeWindow>>,
+        choices: Vec<Choice>,
+        anchor: Option<crate::layout::Rect>,
+        page: Option<usize>,
+        dismiss: Option<String>,
+        placeholder: &str,
+        grouped: bool,
+        width: Option<f32>,
+        palette: bool,
+    ) {
+        let owner = owner.unwrap_or_else(|| self.window.clone());
+        let Some(handle) = owner.handle().or_else(|| self.window.handle()) else {
+            return;
+        };
+        crate::picker_menu::open(
+            handle,
+            crate::picker_menu::Spec {
+                choices,
+                anchor,
+                page,
+                dismiss,
+                placeholder: placeholder.to_owned(),
+                grouped,
+                width,
+                recents: palette.then(|| self.palette_recents.clone()),
+            },
+            self.sender.clone(),
+        );
+    }
+    /// The model picker's section state lives beside the profile on macOS;
+    /// on Windows every section starts open.
+    pub fn set_model_picker_profile(&mut self, _profile: &std::path::Path) {}
+    /// Replaces the open field menu's rows in place, the query kept;
+    /// `false` when no menu is open any more.
+    pub fn update_menu(&mut self, choices: Vec<Choice>, _search: Option<bool>, dismiss: Option<String>) -> bool {
+        crate::picker_menu::update(choices, dismiss)
     }
     pub fn system(&self, name: &str) -> bool {
         match name {
@@ -1176,3 +1323,6 @@ pub fn quit_blocker_window() -> Option<(Rc<NativeWindow>, Rc<NativeWindow>)> {
         crate::sheet::attached(&window).then(|| (window.clone(), window))
     })
 }
+
+/// The Add menu's width (macOS's `ADD_MENU_WIDTH`).
+const ADD_MENU_WIDTH: f32 = 228.;

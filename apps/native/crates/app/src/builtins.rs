@@ -4557,6 +4557,8 @@ impl Controller {
                 cx.background_executor().timer(after).await;
             }
             let Ok(pending) = this.update(cx, |v, cx| {
+                // Windows places the layer live each frame: no raster to stage.
+                #[cfg(target_os = "macos")]
                 if after.is_some() {
                     let layer = metal::MetalLayer::new();
                     let old = v.host.borrow().viewer_layer();

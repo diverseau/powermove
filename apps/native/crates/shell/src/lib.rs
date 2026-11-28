@@ -138,6 +138,9 @@ pub mod sheet;
 #[path = "windows/popup_menu.rs"]
 pub mod popup_menu;
 #[cfg(windows)]
+#[path = "windows/picker_menu.rs"]
+pub mod picker_menu;
+#[cfg(windows)]
 #[path = "windows/transport.rs"]
 pub mod transport;
 #[cfg(windows)]

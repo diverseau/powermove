@@ -33,6 +33,8 @@ pub use pm_shell::NativeWindow;
 pub type NSWindow = NativeWindow;
 /// Shared handles, as `Retained` holds AppKit's objects on macOS.
 pub type Retained<T> = Rc<T>;
+/// The GPU device the app's layers start with: the engine keeps its own.
+pub type GpuDevice = ();
 
 static TERMINATE: std::sync::OnceLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
     std::sync::OnceLock::new();

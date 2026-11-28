@@ -643,7 +643,11 @@ fn main() -> Result<()> {
     // Filled once the library is attached; the MCP server waits for that too.
     let server = Arc::new(std::sync::Mutex::new(None));
     let handle = actor.handle();
+    #[cfg(target_os = "macos")]
     let device = engine.metal_device();
+    // Windows: the engine's device stays the engine's (no app layer takes it).
+    #[cfg(windows)]
+    let device = crate::platform::GpuDevice::default();
     let telemetry_mode = telemetry::init(&profile, info_plist.as_deref(), development, &device);
     diag::line(serde_json::json!({"telemetry": format!("{telemetry_mode:?}")}));
     let service = Rc::new(RefCell::new(
@@ -659,6 +663,7 @@ fn main() -> Result<()> {
     let launch = Cell::new(launch);
     let drop_directory = profile.join("media/received");
     let result = pm_shell::run_gated(
+        #[cfg(target_os = "macos")]
         device,
         Rc::new({
             let engine = engine.clone();

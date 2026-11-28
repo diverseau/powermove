@@ -1607,13 +1607,22 @@ impl Controller {
             }
         })
         .detach();
-        let layer = host.borrow().viewer_layer();
-        pm_engine_service::layers::configure_layer(
-            objc2::MainThreadMarker::new().unwrap(),
-            &layer,
-            &engine.metal_device(),
-        )
-        .expect("viewer layer");
+        #[cfg(target_os = "macos")]
+        {
+            let layer = host.borrow().viewer_layer();
+            pm_engine_service::layers::configure_layer(
+                objc2::MainThreadMarker::new().unwrap(),
+                &layer,
+                &engine.metal_device(),
+            )
+            .expect("viewer layer");
+        }
+        // Windows: the slot's layer is made over its visual on first ask.
+        #[cfg(windows)]
+        {
+            use crate::viewer_layer::ViewerLayerExt;
+            let _ = host.borrow().viewer_layer();
+        }
         host.borrow().set_viewer_label("Composition viewer");
         let mut builtins = crate::builtins::Host::default();
         builtins.export_tasks = crate::export_coordinator::tasks();
@@ -4168,7 +4177,11 @@ impl Controller {
                 headroom: 1.,
                 crop: None,
             },
-            layer: Some(self.host.borrow().viewer_layer()),
+            layer: Some({
+                #[cfg(windows)]
+                use crate::viewer_layer::ViewerLayerExt;
+                self.host.borrow().viewer_layer()
+            }),
             rate: self.rate,
             end: Some((self.duration() * TICKS_PER_SECOND as f64) as i64),
             audio: true,
