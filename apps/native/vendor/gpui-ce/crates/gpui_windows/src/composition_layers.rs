@@ -125,6 +125,12 @@ impl ContentLayer {
         self.visual.as_raw()
     }
 
+    /// The window's `IDCompositionDevice` (borrowed), for a presenter that
+    /// commits the layer's content changes.
+    pub fn device_ptr(&self) -> *mut core::ffi::c_void {
+        self.device.as_raw()
+    }
+
     /// Places the layer at `x`, `y` in the window's client pixels and clips
     /// it to `width` × `height` there.
     pub fn set_frame(&self, x: f32, y: f32, width: f32, height: f32) {

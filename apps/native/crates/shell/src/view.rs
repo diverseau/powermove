@@ -3176,12 +3176,48 @@ impl Render for Editor {
         let scene = self.scene.clone();
         // Cache the workspace as a sibling of the chip. Pointer and preview
         // frames replace only the overlay; edge scrolling can refresh the scene.
-        let scene = if dragging && !scrolling {
+        // Windows: a frame for the transport overlay alone draws the
+        // workspace from its cache (macOS moves the playhead's CALayers
+        // with no GPUI frame at all).
+        #[cfg(windows)]
+        let transport_only = self
+            .host
+            .as_ref()
+            .is_some_and(|h| h.borrow().transport_only.replace(false));
+        #[cfg(not(windows))]
+        let transport_only = false;
+        let scene = if (dragging && !scrolling) || transport_only {
             scene.cached(div().size_full().style().clone()).into_any_element()
         } else {
             scene.into_any_element()
         };
-        div().relative().size_full().child(scene).children(self.drag_overlay(w, cx))
+        let root = div().relative().size_full().child(scene).children(self.drag_overlay(w, cx));
+        #[cfg(windows)]
+        let root = root.children(self.host.clone().map(|host| {
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    let host = host.borrow();
+                    host.place_viewer(window);
+                    if let (Some(image), Some(frame), Some(r)) = (
+                        host.viewer_placeholder.borrow().clone(),
+                        host.viewer.frame(),
+                        host.viewer_rect.get(),
+                    ) {
+                        crate::transport::paint_placeholder(&image, frame, [r.x, r.y, r.w, r.h], window);
+                    }
+                    if let (Some((color, width)), Some(frame), Some(r)) =
+                        (host.viewer_outline.get(), host.viewer.frame(), host.viewer_rect.get())
+                    {
+                        crate::transport::paint_outline(frame, [r.x, r.y, r.w, r.h], color, width, window);
+                    }
+                    crate::transport::paint(&host.transport.borrow(), window, cx);
+                },
+            )
+            .absolute()
+            .size_full()
+        }));
+        root
     }
 }
 

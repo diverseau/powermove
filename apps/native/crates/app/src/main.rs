@@ -119,6 +119,7 @@ mod platform;
 mod popover_drag;
 mod play_range;
 mod playback;
+#[cfg_attr(windows, path = "windows/playhead.rs")]
 mod playhead;
 #[cfg(test)]
 mod pro_edit_tests;
@@ -164,6 +165,9 @@ mod timeline_tests;
 mod transcription;
 mod updates;
 mod whats_new_sheet;
+#[cfg(windows)]
+#[path = "windows/viewer_layer.rs"]
+mod viewer_layer;
 mod v4_compile;
 mod v4_control;
 mod v4_native;

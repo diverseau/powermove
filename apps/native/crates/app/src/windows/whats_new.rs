@@ -48,7 +48,7 @@ fn line_width(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32
     let line = window
         .text_system()
         .shape_line(SharedString::from(text.to_owned()), px(size), &[run]);
-    f32::from(line.width).ceil()
+    f32::from(line.width()).ceil()
 }
 
 fn line_height(size: f32) -> f32 {

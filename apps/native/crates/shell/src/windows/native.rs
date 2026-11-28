@@ -342,6 +342,19 @@ pub struct Host {
     pub canvas_focus: Cell<bool>,
     pub studio_flying: Rc<Cell<bool>>,
     pub viewer_crop: Rc<Cell<Option<[u32; 4]>>>,
+    /// The viewer's layer under the window's content, and its placement.
+    pub viewer: crate::viewer_slot::ViewerSlot,
+    /// The playhead, timecode and skimmer drawn over the content.
+    pub transport: RefCell<crate::transport::Transport>,
+    /// The next frame repaints the transport alone: the workspace under it
+    /// is drawn from its cache.
+    pub transport_only: Cell<bool>,
+    /// The outline just outside the composition frame (colour, width in
+    /// points), when the comp cannot be told from the surround.
+    pub viewer_outline: Cell<Option<(u32, f32)>>,
+    /// The picture standing in for the viewer's first frame (the frame it
+    /// last showed), fitted into the viewer's frame.
+    pub viewer_placeholder: RefCell<Option<std::sync::Arc<gpui::RenderImage>>>,
     pub tokens: Tokens,
     /// Commands contributed at runtime, listed in the palette after built-ins.
     pub contributed_choices: Vec<Choice>,
@@ -421,6 +434,11 @@ impl Host {
             canvas_focus: Cell::new(true),
             studio_flying: Rc::default(),
             viewer_crop: Rc::default(),
+            viewer: Default::default(),
+            transport: Default::default(),
+            transport_only: Cell::new(false),
+            viewer_outline: Cell::new(None),
+            viewer_placeholder: RefCell::new(None),
             tokens: t,
             contributed_choices: vec![],
             native_panels: Rc::default(),
@@ -599,14 +617,39 @@ impl Host {
             }
         }
     }
-    /// The viewer's transform: Windows composes the engine's frame in GPUI,
-    /// so there is no separate layer to place.
-    pub fn viewer_transform(&mut self, _dimensions: [f64; 2], _zoom: Option<f64>, _pan: [f64; 2]) {}
+    /// The document's size, zoom (fitted when none) and pan the viewer's
+    /// layer is placed for, from the next frame.
+    pub fn viewer_transform(&mut self, dimensions: [f64; 2], zoom: Option<f64>, pan: [f64; 2]) {
+        self.viewer.transform.set(Some((dimensions, zoom, pan)));
+    }
+    /// macOS scales a cached raster while navigating; the layer here is
+    /// placed live each frame.
     pub fn defer_viewer_raster(&mut self, _active: bool) {}
     pub fn place_cached_viewer(&mut self) {}
     pub fn reveal_viewer_raster(&mut self) {}
     pub fn viewer_zoom_limit(&self, dimensions: [f64; 2]) -> f64 {
-        zoom_limit(dimensions, 1.)
+        let scale = self.viewer.scale.get();
+        zoom_limit(dimensions, if scale > 0. { scale } else { 1. })
+    }
+    /// The viewer layer's composition visual and device and its identity
+    /// (see [`crate::viewer_slot::ViewerSlot::visual`]).
+    pub fn viewer_visual(&self) -> Option<(*mut core::ffi::c_void, *mut core::ffi::c_void, usize)> {
+        self.viewer.visual(self.window.hwnd())
+    }
+    /// A fresh viewer layer in place of the current one.
+    pub fn renew_viewer_visual(&self) {
+        self.viewer.renew(self.window.hwnd());
+    }
+    /// Shows `transport` over the content from the next frame; returns
+    /// whether it changed (the caller asks for that frame).
+    pub fn set_transport(&self, transport: crate::transport::Transport) -> bool {
+        let mut shown = self.transport.borrow_mut();
+        if *shown == transport {
+            return false;
+        }
+        *shown = transport;
+        self.transport_only.set(true);
+        true
     }
     pub fn add_bindings(&mut self, bindings: impl IntoIterator<Item = crate::keyboard::Binding>) {
         self.contributed.extend(bindings);
@@ -655,6 +698,11 @@ impl Host {
     }
     pub fn frame(&self) -> [f64; 4] {
         self.frame.get()
+    }
+    /// Places the viewer's layer for the slot laid out in this frame.
+    pub(crate) fn place_viewer(&self, w: &gpui::Window) {
+        self.viewer
+            .place(self.viewer_rect.get(), w.scale_factor() as f64, &self.viewer_crop);
     }
     pub(crate) fn note_frame(&self, w: &gpui::Window) {
         self.frame.set(frame_of(w));

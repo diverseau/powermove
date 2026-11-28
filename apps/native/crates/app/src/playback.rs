@@ -1,11 +1,21 @@
 //! A native transport feed. This updates CALayers without notifying GPUI.
 use crate::session::Controller;
 use gpui::*;
+#[cfg(target_os = "macos")]
 use objc2::{MainThreadMarker, msg_send};
+#[cfg(target_os = "macos")]
 use objc2::{rc::Retained, runtime::AnyObject};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+#[cfg(target_os = "macos")]
 use pm_engine_service::layers::PlaybackLayers;
+#[cfg(target_os = "macos")]
 use std::{cell::RefCell, rc::Rc};
+#[cfg(windows)]
+#[path = "windows/playback.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::{FrameOutline, install, timecode_slot};
 /// When panels hear about the transport: every paused time change, and only
 /// the start and end of playback (S3: no GPUI repaint while playing).
 #[derive(Default)]
@@ -65,6 +75,7 @@ pub struct Slot {
 /// The native timecode layer's box: exactly the width of `00:00:00:00` in the
 /// timecode font (tabular digits, so every time fits), the slot the timeline's
 /// readout keeps for it, never over the frame rate beside it.
+#[cfg(target_os = "macos")]
 pub fn timecode_slot(t: &pm_design::Tokens) -> Slot {
     let font = objc2_app_kit::NSFont::monospacedDigitSystemFontOfSize_weight(
         t.typography.timecode as f64,
@@ -84,6 +95,7 @@ pub fn timecode_slot(t: &pm_design::Tokens) -> Slot {
 }
 
 /// sRGB token colour as a CGColor (the type lives in objc2-core-graphics).
+#[cfg(target_os = "macos")]
 macro_rules! cg {
     ($color:expr) => {{
         let color: u32 = $color;
@@ -99,8 +111,10 @@ macro_rules! cg {
 
 /// A `width` pt outline just outside the composition frame (the viewer's
 /// Metal layer), shown only when the comp cannot be told from the surround.
+#[cfg(target_os = "macos")]
 #[derive(Default)]
 pub struct FrameOutline(Option<Retained<AnyObject>>);
+#[cfg(target_os = "macos")]
 impl FrameOutline {
     pub fn show(&mut self, host: &pm_shell::Host, visible: bool, color: u32, width: f32) {
         let metal = host.viewer_layer();
@@ -128,6 +142,7 @@ impl FrameOutline {
         }
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for FrameOutline {
     fn drop(&mut self) {
         if let Some(layer) = &self.0 {
@@ -142,10 +157,12 @@ impl Drop for FrameOutline {
 /// its first real frame (PM-384): the frame the viewer last showed for it
 /// (`crate::poster::last_frame_files`), drawn over the viewer's layer, as
 /// the viewer fits its picture. Gone with the first frame of the project.
+#[cfg(target_os = "macos")]
 struct Placeholder {
     layer: Retained<AnyObject>,
     doc_id: u64,
 }
+#[cfg(target_os = "macos")]
 impl Placeholder {
     fn over(viewer: &metal::MetalLayer, poster: &std::path::Path, doc_id: u64) -> Option<Self> {
         let path = objc2_foundation::NSString::from_str(&poster.to_string_lossy());
@@ -177,6 +194,7 @@ impl Placeholder {
 fn placeholder_kept(shown: Option<u64>, staged: bool, doc: Option<u64>) -> bool {
     !staged && shown.is_some() && shown == doc
 }
+#[cfg(target_os = "macos")]
 impl Placeholder {
     fn show(&self, on: bool) {
         unsafe {
@@ -190,6 +208,7 @@ impl Placeholder {
         }
     }
 }
+#[cfg(target_os = "macos")]
 impl Drop for Placeholder {
     fn drop(&mut self) {
         unsafe {
@@ -198,6 +217,7 @@ impl Drop for Placeholder {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn install(entity: &Entity<Controller>, cx: &mut App) {
     let layers = PlaybackLayers::new(MainThreadMarker::new().unwrap());
     // The viewer bar's time while playing: the timeline's timecode, again.
