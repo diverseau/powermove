@@ -16,6 +16,7 @@ pub(crate) mod panel_build;
 
 use crate::session::Controller;
 use gpui::{prelude::*, *};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::NSAccessibility;
 use pm_kernel::{Call, Caller, HistoryCall, Request, WriteBody};
 use pm_shell::native_control::{ControlSpec, Kind, NativeControl};
@@ -1079,17 +1080,29 @@ impl Controller {
                 Button::new("Cancel", false).cancel(),
             ],
         );
+        #[cfg(windows)]
+        let mut typed = None;
+        #[cfg(windows)]
+        let answer = alert.sheet_with(&self.host.borrow().window.clone(), |a| {
+            typed = Some(a.field(&current, &label, numeric));
+        });
+        #[cfg(target_os = "macos")]
         let mtm = objc2::MainThreadMarker::new().expect("main thread");
+        #[cfg(target_os = "macos")]
         let field = objc2_app_kit::NSTextField::textFieldWithString(
             &objc2_foundation::NSString::from_str(&current),
             mtm,
         );
+        #[cfg(target_os = "macos")]
         field.setFrame(objc2_foundation::NSRect::new(
             objc2_foundation::NSPoint::new(0., 0.),
             objc2_foundation::NSSize::new(220., 24.),
         ));
+        #[cfg(target_os = "macos")]
         field.setAccessibilityLabel(Some(&objc2_foundation::NSString::from_str(&label)));
+        #[cfg(target_os = "macos")]
         let read = field.clone();
+        #[cfg(target_os = "macos")]
         let answer = alert.sheet_with(&self.host.borrow().window.clone(), |a| {
             a.setAccessoryView(Some(&field));
             a.window().setInitialFirstResponder(Some(&field));
@@ -1099,8 +1112,12 @@ impl Controller {
                 return;
             }
             // The field editor may still hold the typing: commit it first.
+            #[cfg(target_os = "macos")]
             read.validateEditing();
+            #[cfg(target_os = "macos")]
             let text = read.stringValue().to_string();
+            #[cfg(windows)]
+            let text = typed.map(|t| t.borrow().clone()).unwrap_or_default();
             let next = if numeric {
                 match text.trim().parse::<f64>() {
                     Ok(n) if n.is_finite() => json!(n),

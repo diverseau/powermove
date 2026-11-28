@@ -142,7 +142,7 @@ impl QuitRun {
     }
 }
 struct QuitCoordinator {
-    _delegate: objc2::rc::Retained<crate::platform::QuitDelegate>,
+    _delegate: crate::platform::Retained<crate::platform::QuitDelegate>,
     /// The viewers' last pictures still being written: a quit waits for
     /// them once, at its end, not window by window (each answers by its
     /// own deadline, `LAST_FRAME_WAIT`).
@@ -172,8 +172,8 @@ struct QuitCoordinator {
     /// A second Quit's prompt is showing: the window and its sheet, ended
     /// before the app terminates (AppKit refuses to while a sheet is up).
     asking_now: Option<(
-        objc2::rc::Retained<objc2_app_kit::NSWindow>,
-        objc2::rc::Retained<objc2_app_kit::NSWindow>,
+        crate::platform::Retained<crate::platform::NSWindow>,
+        crate::platform::Retained<crate::platform::NSWindow>,
     )>,
     host: std::sync::Arc<crate::mcp::Host>,
 }
@@ -321,10 +321,34 @@ fn quit_entry(terminating: bool, quitting: bool, asking_now: bool, blocked: bool
 /// editor, a popover, Settings, the Store, a pop-out viewer), the editor it
 /// belongs to when there is one, and what to call it.
 struct Blocker {
-    window: objc2::rc::Retained<objc2_app_kit::NSWindow>,
+    window: crate::platform::Retained<crate::platform::NSWindow>,
     owner: Option<Entity<Controller>>,
     what: &'static str,
 }
+#[cfg(windows)]
+fn find_blocker(cx: &mut App) -> Option<Blocker> {
+    // Notices that ask nothing go first; a quit never stops at one.
+    for c in cx.global::<QuitCoordinator>().controllers.clone() {
+        if let Some(c) = c.upgrade() {
+            crate::alert::dismiss_notice(&c.read(cx).host.borrow().window);
+        }
+    }
+    let (window, _) = pm_shell::quit_blocker_window()?;
+    let owner = cx
+        .global::<QuitCoordinator>()
+        .controllers
+        .clone()
+        .into_iter()
+        .filter_map(|weak| weak.upgrade())
+        .find(|c| *c.read(cx).host.borrow().window == *window);
+    let what = blocker_name(
+        false,
+        owner.as_ref().is_some_and(|c| c.read(cx).recovery_pending),
+        owner.as_ref().is_some_and(|c| c.read(cx).builtins.windows.contains_key("export")),
+    );
+    Some(Blocker { window, owner, what })
+}
+#[cfg(target_os = "macos")]
 fn find_blocker(cx: &mut App) -> Option<Blocker> {
     let mtm = objc2::MainThreadMarker::new()?;
     // Notices that ask nothing go first; a quit never stops at one.
@@ -368,8 +392,8 @@ fn hold_quit(blocker: Blocker, quitting: bool, cx: &mut App) {
 }
 /// `pm_shell::bring_forward`, except a development lane launched in the
 /// background, which takes no focus.
-fn bring_forward(window: &objc2_app_kit::NSWindow) {
-    if !gpui_macos::child_window::would_hold() {
+fn bring_forward(window: &crate::platform::NSWindow) {
+    if !crate::platform::would_hold() {
         pm_shell::bring_forward(window);
     }
 }
@@ -582,19 +606,15 @@ fn next_quit(cx: &mut App) {
 /// watching) or a development lane in the background.
 fn hide_for_quit(cx: &mut App) {
     let q = cx.global_mut::<QuitCoordinator>();
-    if q.hidden || q.terminating || gpui_macos::child_window::would_hold() {
+    if q.hidden || q.terminating || crate::platform::would_hold() {
         return;
     }
     q.hidden = true;
-    if let Some(mtm) = objc2::MainThreadMarker::new() {
-        objc2_app_kit::NSApplication::sharedApplication(mtm).hide(None);
-    }
+    crate::platform::hide_app();
 }
 /// The app shown again after a quit hid it (cancelled, or about to ask).
 fn show_app() {
-    if let Some(mtm) = objc2::MainThreadMarker::new() {
-        objc2_app_kit::NSApplication::sharedApplication(mtm).unhide(None);
-    }
+    crate::platform::show_app();
 }
 /// What a second Quit does while the first one runs.
 #[derive(Debug, PartialEq)]
@@ -654,7 +674,11 @@ fn ask_quit_now(cx: &mut App) {
     if std::mem::take(&mut cx.global_mut::<QuitCoordinator>().hidden) {
         show_app();
     }
+    #[cfg(windows)]
+    let (answer, sheet) = (quit_now_alert(&note).sheet(&window), Some(window.clone()));
+    #[cfg(target_os = "macos")]
     let mut sheet = None;
+    #[cfg(target_os = "macos")]
     let answer = quit_now_alert(&note).sheet_with(&window, |alert| sheet = Some(alert.window()));
     cx.global_mut::<QuitCoordinator>().asking_now = sheet.map(|sheet| (window, sheet));
     cx.spawn(async move |cx| {
@@ -877,7 +901,7 @@ fn finish_quit(cx: &mut App) {
                 // A second Quit's prompt would hold the termination.
                 if let Some((window, sheet)) = cx.global_mut::<QuitCoordinator>().asking_now.take()
                 {
-                    window.endSheet_returnCode(&sheet, objc2_app_kit::NSModalResponseAbort);
+                    crate::platform::end_sheet(&window, &sheet);
                 }
                 allow_quit(cx);
                 if signal {
@@ -1184,7 +1208,14 @@ impl Controller {
     /// This window in front (its tab selected), so what a close waits on is
     /// seen. Not in a development lane launch, which never takes the front.
     fn show_window(&self) {
-        if !gpui_macos::child_window::would_hold() {
+        #[cfg(windows)]
+        {
+            let window = self.host.borrow().window.clone();
+            pm_shell::show_in_tab_group(&window);
+            pm_shell::bring_forward(&window);
+        }
+        #[cfg(target_os = "macos")]
+        if !crate::platform::would_hold() {
             // Hidden (Hide Powermove): it comes forward when the person shows the app.
             let window = objc2::rc::Weak::from(&*self.host.borrow().window);
             gpui_macos::child_window::when_shown(move || {
@@ -1366,6 +1397,9 @@ impl Controller {
             });
         if cancelling_open {
             let window = &self.host.borrow().window;
+            #[cfg(windows)]
+            pm_shell::sheet::end(window);
+            #[cfg(target_os = "macos")]
             if let Some(sheet) = window.attachedSheet() {
                 window.endSheet_returnCode(&sheet, objc2_app_kit::NSModalResponseAbort);
             }
@@ -1411,7 +1445,7 @@ impl Controller {
         if quit_now_here
             && let Some((window, sheet)) = cx.global_mut::<QuitCoordinator>().asking_now.take()
         {
-            window.endSheet_returnCode(&sheet, objc2_app_kit::NSModalResponseAbort);
+            crate::platform::end_sheet(&window, &sheet);
         }
         match state {
             CloseState::Saving => {

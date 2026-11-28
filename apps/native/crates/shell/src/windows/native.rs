@@ -964,3 +964,55 @@ pub fn app_activations() -> async_channel::Receiver<()> {
         .ok();
     rx
 }
+
+thread_local! {
+    static APP: std::cell::RefCell<Option<gpui::AsyncApp>> = const { std::cell::RefCell::new(None) };
+}
+/// Keeps the app for [`defer`]; set once, as the app starts.
+pub(crate) fn set_app(cx: &gpui::App) {
+    APP.with(|a| *a.borrow_mut() = Some(cx.to_async()));
+}
+/// Main thread: runs `f` with the app on the run loop's next turn, outside
+/// whatever app code is running now (as a block AppKit performs later). For
+/// calls that come without an `App`: a sheet, a menu, a window's state.
+pub fn defer(f: impl FnOnce(&mut gpui::App) + 'static) {
+    APP.with(|a| {
+        if let Some(app) = a.borrow().as_ref() {
+            app.spawn(async move |cx| cx.update(f)).detach();
+        }
+    });
+}
+
+/// The front editor window, for a sheet that names none (`alert::note`).
+pub fn front_native_window() -> Option<NativeWindow> {
+    hosts().first().map(|host| *host.borrow().window)
+}
+
+/// Brings `window` to the front, restored if minimized, and makes it the
+/// active window.
+pub fn bring_forward(window: &NativeWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    };
+    let hwnd = window.hwnd() as *mut core::ffi::c_void;
+    // SAFETY: plain window calls on a handle of this process.
+    unsafe {
+        ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+        SetForegroundWindow(hwnd);
+    }
+}
+/// Windows has no window tabs: the window is shown, as its tab would be
+/// selected on macOS.
+pub fn show_in_tab_group(window: &NativeWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNA, ShowWindow};
+    // SAFETY: a plain window call on a handle of this process.
+    unsafe { ShowWindow(window.hwnd() as *mut core::ffi::c_void, SW_SHOWNA) };
+}
+/// An editor window that shows a sheet, the front one first, with the sheet
+/// (known on Windows by its window).
+pub fn quit_blocker_window() -> Option<(Rc<NativeWindow>, Rc<NativeWindow>)> {
+    hosts().into_iter().find_map(|host| {
+        let window = host.borrow().window.clone();
+        crate::sheet::attached(&window).then(|| (window.clone(), window))
+    })
+}

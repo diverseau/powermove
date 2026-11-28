@@ -77,7 +77,10 @@ pub use native::{
     bring_forward, quit_blocker_window, set_extension_menus, set_quit_hook, show_in_tab_group,
 };
 #[cfg(windows)]
-pub use native::{NativeWindow, app_activations, app_activity, quit, set_quit_hook, terminate};
+pub use native::{
+    NativeWindow, app_activations, app_activity, bring_forward, defer, front_native_window, quit,
+    quit_blocker_window, set_quit_hook, show_in_tab_group, terminate,
+};
 pub(crate) use macos::open_settings;
 pub use macos::{
     Finish, Gate, OpenUrls, left_button_held, open_editor, run, run_gated, run_integrated, smoke,
@@ -128,6 +131,9 @@ mod regression_docking_feel;
 #[cfg(test)]
 #[path = "../tests/dock_scroll.rs"]
 mod regression_dock_scroll;
+#[cfg(windows)]
+#[path = "windows/sheet.rs"]
+pub mod sheet;
 #[cfg(target_os = "macos")]
 pub mod stage;
 #[cfg(target_os = "macos")]

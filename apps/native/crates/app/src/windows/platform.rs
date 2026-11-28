@@ -965,6 +965,47 @@ pub fn export_destination_in(
     rx
 }
 
+/// A development lane launched in the background (macOS only).
+pub fn would_hold() -> bool {
+    false
+}
+/// Ends `window`'s sheet as if dismissed (it answers nothing). On Windows a
+/// sheet is known by the window it belongs to.
+pub fn end_sheet(window: &NSWindow, _sheet: &NSWindow) {
+    pm_shell::sheet::end(window);
+}
+/// Shows the app's windows again after a quit hid them.
+pub fn show_app() {
+    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNA, ShowWindow};
+    unsafe extern "system" fn show(window: HWND, _: LPARAM) -> BOOL {
+        // SAFETY: one of this thread's top-level windows.
+        let _ = unsafe { ShowWindow(window, SW_SHOWNA) };
+        BOOL(1)
+    }
+    for hidden in HIDDEN.with(|h| std::mem::take(&mut *h.borrow_mut())) {
+        let _ = unsafe { show(HWND(hidden as _), LPARAM(0)) };
+    }
+}
+/// Hides every window of the app (a quit that goes on without them).
+pub fn hide_app() {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SW_HIDE, ShowWindow};
+    unsafe extern "system" fn hide(window: HWND, _: LPARAM) -> BOOL {
+        // SAFETY: one of this thread's top-level windows.
+        unsafe {
+            if IsWindowVisible(window).as_bool() {
+                HIDDEN.with(|h| h.borrow_mut().push(window.0 as isize));
+                let _ = ShowWindow(window, SW_HIDE);
+            }
+        }
+        BOOL(1)
+    }
+    // SAFETY: enumerates this (main) thread's windows.
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide), LPARAM(0)) };
+}
+thread_local! {
+    /// Windows a quit hid, shown again if it is cancelled.
+    static HIDDEN: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 /// The Win32 window behind a GPUI window.
 pub fn ns_window(window: &gpui::Window) -> Option<Retained<NSWindow>> {
     NativeWindow::of(window).map(Rc::new)

@@ -4,14 +4,18 @@
 //! `UNUserNotificationCenter` presents. Authorization is asked the first time
 //! a run is sent, never at launch, and a denial changes nothing in the app.
 use crate::session::Controller;
+#[cfg(target_os = "macos")]
 use block2::RcBlock;
 use gpui::*;
+#[cfg(target_os = "macos")]
 use objc2::{
     AnyThread, define_class, msg_send,
     rc::Retained,
     runtime::{Bool, ProtocolObject},
 };
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSError, NSObject, NSObjectProtocol, NSString};
+#[cfg(target_os = "macos")]
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
@@ -35,6 +39,7 @@ use std::{
 };
 
 /// The bundled sound, played by the notification itself so Focus applies.
+#[cfg(target_os = "macos")]
 const SOUND: &str = "little-victory-deep.wav";
 
 static NOTICES: OnceLock<async_channel::Sender<(u64, Notice)>> = OnceLock::new();
@@ -95,6 +100,8 @@ pub fn install(cx: &mut App) {
     if let Some(center) = &cx.global::<State>().center {
         center.refresh();
     }
+    #[cfg(windows)]
+    serve_toasts(cx);
     cx.spawn(async move |cx| {
         while let Ok((window, notice)) = rx.recv().await {
             cx.update(|cx| handle(window, notice, cx));
@@ -156,6 +163,15 @@ fn handle(window: u64, notice: Notice, cx: &mut App) {
     }
 }
 
+#[cfg(windows)]
+fn frontmost() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    // SAFETY: plain queries; the pid is written to a local.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    pid == std::process::id()
+}
+#[cfg(target_os = "macos")]
 fn frontmost() -> bool {
     objc2::MainThreadMarker::new()
         .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive())
@@ -225,113 +241,171 @@ impl NotificationHost for Host<'_> {
     }
 }
 
-struct Center {
-    center: Retained<UNUserNotificationCenter>,
-    _delegate: Retained<Delegate>,
+#[cfg(target_os = "macos")]
+use mac::Center;
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    struct Center {
+        center: Retained<UNUserNotificationCenter>,
+        _delegate: Retained<Delegate>,
+    }
+    impl Center {
+        /// None outside an app bundle, where the center aborts the process.
+        fn new() -> Option<Self> {
+            objc2_foundation::NSBundle::mainBundle().bundleIdentifier()?;
+            let center = UNUserNotificationCenter::currentNotificationCenter();
+            let delegate = Delegate::new();
+            center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+            Some(Self {
+                center,
+                _delegate: delegate,
+            })
+        }
+        fn refresh(&self) {
+            let done = RcBlock::new(|settings: std::ptr::NonNull<UNNotificationSettings>| {
+                let settings = unsafe { settings.as_ref() };
+                let status = match settings.authorizationStatus() {
+                    UNAuthorizationStatus::Authorized | UNAuthorizationStatus::Ephemeral => {
+                        Authorization::Authorized
+                    }
+                    UNAuthorizationStatus::Provisional => Authorization::Provisional,
+                    UNAuthorizationStatus::Denied => Authorization::Denied,
+                    _ => Authorization::NotDetermined,
+                };
+                STATUS.store(encode(status), Ordering::Release);
+                pm_builtins::set_notification_status(status);
+            });
+            self.center
+                .getNotificationSettingsWithCompletionHandler(&done);
+        }
+        fn request(&self) {
+            let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
+                let status = if !error.is_null() {
+                    Authorization::Unavailable
+                } else if granted.as_bool() {
+                    Authorization::Authorized
+                } else {
+                    Authorization::Denied
+                };
+                STATUS.store(encode(status), Ordering::Release);
+                pm_builtins::set_notification_status(status);
+            });
+            self.center
+                .requestAuthorizationWithOptions_completionHandler(
+                    UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                    &done,
+                );
+        }
+        fn deliver(&self, notice: &CompletionNotice) {
+            let content = UNMutableNotificationContent::new();
+            content.setTitle(&NSString::from_str(&notice.title));
+            content.setBody(&NSString::from_str(&notice.body));
+            let sound = UNNotificationSound::soundNamed(&NSString::from_str(SOUND));
+            content.setSound(Some(&sound));
+            // The thread is the identifier: a newer notice replaces the old one.
+            let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+                &NSString::from_str(notice.identifier()),
+                &content,
+                None,
+            );
+            self.center
+                .addNotificationRequest_withCompletionHandler(&request, None);
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "PMNativeNotificationDelegate"]
+        struct Delegate;
+        unsafe impl NSObjectProtocol for Delegate {}
+        unsafe impl UNUserNotificationCenterDelegate for Delegate {
+            #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+            fn did_receive(
+                &self,
+                _center: &UNUserNotificationCenter,
+                response: &UNNotificationResponse,
+                completion: &block2::DynBlock<dyn Fn()>,
+            ) {
+                let thread = response.notification().request().identifier().to_string();
+                if let Some(tx) = CLICKS.get() {
+                    let _ = tx.try_send(thread);
+                }
+                completion.call(());
+            }
+            /// The policy already left out the frontmost-and-visible case; a
+            /// notice that got here shows as a banner (the agent is hidden).
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
+                completion.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List
+                    | UNNotificationPresentationOptions::Sound,));
+            }
+        }
+    );
+    impl Delegate {
+        fn new() -> Retained<Self> {
+            let this = Self::alloc().set_ivars(());
+            unsafe { msg_send![super(this), init] }
+        }
+    }
 }
+/// Toasts through GPUI's notification center (Windows asks no permission;
+/// Focus Assist applies). Delivered on the main loop, which has the App.
+#[cfg(windows)]
+static TOASTS: OnceLock<async_channel::Sender<CompletionNotice>> = OnceLock::new();
+#[cfg(windows)]
+struct Center {
+    toasts: async_channel::Sender<CompletionNotice>,
+}
+#[cfg(windows)]
 impl Center {
-    /// None outside an app bundle, where the center aborts the process.
     fn new() -> Option<Self> {
-        objc2_foundation::NSBundle::mainBundle().bundleIdentifier()?;
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        let delegate = Delegate::new();
-        center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-        Some(Self {
-            center,
-            _delegate: delegate,
-        })
+        let (tx, rx) = async_channel::unbounded::<CompletionNotice>();
+        TOASTS.set(tx.clone()).ok()?;
+        TOAST_QUEUE.with(|q| *q.borrow_mut() = Some(rx));
+        Some(Self { toasts: tx })
     }
     fn refresh(&self) {
-        let done = RcBlock::new(|settings: std::ptr::NonNull<UNNotificationSettings>| {
-            let settings = unsafe { settings.as_ref() };
-            let status = match settings.authorizationStatus() {
-                UNAuthorizationStatus::Authorized | UNAuthorizationStatus::Ephemeral => {
-                    Authorization::Authorized
-                }
-                UNAuthorizationStatus::Provisional => Authorization::Provisional,
-                UNAuthorizationStatus::Denied => Authorization::Denied,
-                _ => Authorization::NotDetermined,
-            };
-            STATUS.store(encode(status), Ordering::Release);
-            pm_builtins::set_notification_status(status);
-        });
-        self.center
-            .getNotificationSettingsWithCompletionHandler(&done);
+        STATUS.store(encode(Authorization::Authorized), Ordering::Release);
     }
     fn request(&self) {
-        let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
-            let status = if !error.is_null() {
-                Authorization::Unavailable
-            } else if granted.as_bool() {
-                Authorization::Authorized
-            } else {
-                Authorization::Denied
-            };
-            STATUS.store(encode(status), Ordering::Release);
-            pm_builtins::set_notification_status(status);
-        });
-        self.center
-            .requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                &done,
-            );
+        self.refresh();
     }
     fn deliver(&self, notice: &CompletionNotice) {
-        let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(&notice.title));
-        content.setBody(&NSString::from_str(&notice.body));
-        let sound = UNNotificationSound::soundNamed(&NSString::from_str(SOUND));
-        content.setSound(Some(&sound));
-        // The thread is the identifier: a newer notice replaces the old one.
-        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-            &NSString::from_str(notice.identifier()),
-            &content,
-            None,
-        );
-        self.center
-            .addNotificationRequest_withCompletionHandler(&request, None);
+        let _ = self.toasts.try_send(notice.clone());
     }
 }
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PMNativeNotificationDelegate"]
-    struct Delegate;
-    unsafe impl NSObjectProtocol for Delegate {}
-    unsafe impl UNUserNotificationCenterDelegate for Delegate {
-        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
-        fn did_receive(
-            &self,
-            _center: &UNUserNotificationCenter,
-            response: &UNNotificationResponse,
-            completion: &block2::DynBlock<dyn Fn()>,
-        ) {
-            let thread = response.notification().request().identifier().to_string();
-            if let Some(tx) = CLICKS.get() {
-                let _ = tx.try_send(thread);
-            }
-            completion.call(());
+#[cfg(windows)]
+thread_local! {
+    static TOAST_QUEUE: std::cell::RefCell<Option<async_channel::Receiver<CompletionNotice>>> =
+        const { std::cell::RefCell::new(None) };
+}
+/// Windows: shows queued toasts, and hands a toast's click to [`clicked`].
+#[cfg(windows)]
+fn serve_toasts(cx: &mut App) {
+    let Some(rx) = TOAST_QUEUE.with(|q| q.borrow_mut().take()) else {
+        return;
+    };
+    cx.on_system_notification_response(|response, cx| clicked(&response.tag, cx));
+    cx.spawn(async move |cx| {
+        while let Ok(notice) = rx.recv().await {
+            cx.update(|cx| {
+                cx.show_system_notification(SystemNotification {
+                    tag: notice.identifier().to_owned().into(),
+                    title: notice.title.clone().into(),
+                    body: notice.body.clone().into(),
+                    actions: vec![],
+                })
+            });
         }
-        /// The policy already left out the frontmost-and-visible case; a
-        /// notice that got here shows as a banner (the agent is hidden).
-        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
-        fn will_present(
-            &self,
-            _center: &UNUserNotificationCenter,
-            _notification: &UNNotification,
-            completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
-        ) {
-            completion.call((UNNotificationPresentationOptions::Banner
-                | UNNotificationPresentationOptions::List
-                | UNNotificationPresentationOptions::Sound,));
-        }
-    }
-);
-impl Delegate {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(());
-        unsafe { msg_send![super(this), init] }
-    }
+    })
+    .detach();
 }
 
 /// Export notices share the native center and only appear in the background.

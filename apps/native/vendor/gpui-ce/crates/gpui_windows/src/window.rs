@@ -439,8 +439,16 @@ impl WindowsWindow {
             draw_coordinator,
         } = creation_info;
         register_window_class(icon);
+        // The app's own parent (POWERMOVE P-CHILD) owns the window: a sheet
+        // or dialog belongs to the editor that asked, not whichever is active.
+        let named_parent = match params.parent {
+            Some(raw_window_handle::RawWindowHandle::Win32(handle)) => {
+                Some(HWND(handle.hwnd.get() as _))
+            }
+            _ => None,
+        };
         let parent_hwnd = if params.kind == WindowKind::Dialog {
-            let parent_window = unsafe { GetActiveWindow() };
+            let parent_window = named_parent.unwrap_or_else(|| unsafe { GetActiveWindow() });
             if parent_window.is_invalid() {
                 None
             } else {

@@ -242,10 +242,19 @@ impl Controller {
                 Button::new("Not Now", false).cancel(),
             ],
         );
+        #[cfg(windows)]
+        let mut checkbox = None;
+        #[cfg(windows)]
+        let answer = alert.sheet_with(&self.host.borrow().window.clone(), |a| {
+            checkbox = Some(a.suppression(PREFERENCE));
+        });
+        #[cfg(target_os = "macos")]
         let checkbox: std::rc::Rc<
             std::cell::RefCell<Option<objc2::rc::Retained<objc2_app_kit::NSButton>>>,
         > = Default::default();
+        #[cfg(target_os = "macos")]
         let keep = checkbox.clone();
+        #[cfg(target_os = "macos")]
         let answer = alert.sheet_with(&self.host.borrow().window.clone(), move |a| {
             a.setShowsSuppressionButton(true);
             if let Some(b) = a.suppressionButton() {
@@ -255,6 +264,9 @@ impl Controller {
         });
         cx.spawn(async move |this, cx| {
             let download = answer.recv().await == Ok(Some(true));
+            #[cfg(windows)]
+            let always = checkbox.is_some_and(|on| on.get());
+            #[cfg(target_os = "macos")]
             let always = checkbox
                 .borrow()
                 .as_ref()

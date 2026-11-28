@@ -17,6 +17,7 @@ mod native_text_selection;
 mod after_open;
 mod agent_coedit;
 mod agent_clients;
+#[cfg_attr(windows, path = "windows/alert.rs")]
 mod alert;
 mod appearance;
 mod builtins;
@@ -29,6 +30,7 @@ mod cloud_media;
 #[cfg(test)]
 mod cloud_tests;
 mod colour;
+#[cfg_attr(windows, path = "windows/colour_panel.rs")]
 mod colour_panel;
 mod colour_model;
 mod colour_picker;
@@ -48,6 +50,7 @@ mod extension_vars;
 mod ext_capabilities;
 mod extensions;
 mod figma_paste;
+#[cfg_attr(windows, path = "windows/file_coordination.rs")]
 mod file_coordination;
 mod first_run;
 mod fork_auto_rebase;

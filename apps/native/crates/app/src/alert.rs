@@ -100,7 +100,7 @@ impl<A: Clone + 'static> Alert<A> {
         window: &NSWindow,
         cx: &gpui::App,
     ) -> async_channel::Receiver<Option<A>> {
-        if can_attach_background_sheet(window) || gpui_macos::child_window::would_hold() {
+        if can_attach_background_sheet(window) || crate::platform::would_hold() {
             return self.sheet(window);
         }
         let window = objc2::rc::Weak::from(window);
@@ -131,7 +131,7 @@ impl<A: Clone + 'static> Alert<A> {
         // see takes its Escape choice at once (none: dismissed), so nothing,
         // a quit least of all, waits on it. A normal launch always asks.
         let buttons = keyed(&self.buttons);
-        if gpui_macos::child_window::would_hold() {
+        if crate::platform::would_hold() {
             let (tx, rx) = async_channel::bounded(1);
             let escape = buttons.iter().find(|b| b.key == Key::Escape);
             let _ = tx.try_send(escape.map(|b| b.action.clone()));

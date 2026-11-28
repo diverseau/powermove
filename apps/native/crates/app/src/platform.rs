@@ -1120,6 +1120,27 @@ pub fn export_destination_in(
     rx
 }
 
+/// A development lane launched in the background: it takes no focus, and a
+/// sheet nobody can see answers itself.
+pub fn would_hold() -> bool {
+    gpui_macos::child_window::would_hold()
+}
+/// Hides the app (a quit that goes on without its windows).
+pub fn hide_app() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).hide(None);
+    }
+}
+/// Ends `sheet` on `window` as if dismissed (it answers nothing).
+pub fn end_sheet(window: &NSWindow, sheet: &NSWindow) {
+    window.endSheet_returnCode(sheet, NSModalResponseAbort);
+}
+/// Shows the app's windows again after a quit hid them.
+pub fn show_app() {
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSApplication::sharedApplication(mtm).unhide(None);
+    }
+}
 /// The AppKit window behind a GPUI window (a panel's own window, for sheets).
 pub fn ns_window(window: &gpui::Window) -> Option<Retained<NSWindow>> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
