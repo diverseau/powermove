@@ -356,7 +356,7 @@ pub(super) fn clean(
     idle: &impl Fn() -> bool,
 ) -> anyhow::Result<u64> {
     anyhow::ensure!(
-        objc2::MainThreadMarker::new().is_none(),
+        !crate::platform::on_main_thread(),
         "Storage cleanup needs a worker"
     );
     anyhow::ensure!(

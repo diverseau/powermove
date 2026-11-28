@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 pub mod launch;
 
+#[cfg(windows)]
+pub mod child_window;
+
 /// P-FEEL's input notes. The probe draws its lines where frames reach the
 /// glass, which only the macOS backend reports; elsewhere it stays off.
 pub mod feel {

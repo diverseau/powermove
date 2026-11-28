@@ -532,7 +532,19 @@ fn main() -> Result<()> {
     }
     #[cfg(not(debug_assertions))]
     let _ = lane_flags;
+    #[cfg(target_os = "macos")]
     diag::trace_unhide();
+    #[cfg(windows)]
+    {
+        crate::platform::mark_main_thread();
+        // The engine jobs this app starts end with it, however it ends (a
+        // process group's SIGTERM on macOS): the app joins a kill-on-close
+        // job its children inherit, and keeps the job's handle until exit.
+        match pm_os::process::Job::new().and_then(|job| job.assign_self().map(|()| job)) {
+            Ok(job) => std::mem::forget(job),
+            Err(e) => eprintln!("engine jobs will not end with the app: {e}"),
+        }
+    }
     let plan = first_run::Plan::resolve(
         profile,
         std::env::var_os("PM_NATIVE_ELECTRON_PROFILE").map(PathBuf::from),

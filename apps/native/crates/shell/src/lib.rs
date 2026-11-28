@@ -96,6 +96,11 @@ pub use native::{
     opens_in_place, project_menu_entries, send_menu_command, system_accent, zoom_limit,
 };
 pub use native_model::FlowchartRow;
+#[cfg(windows)]
+pub use native::{
+    agent_menu_windows, apply_tabs_mode, extension_menus, popover_frame, request_close, resize_from_top,
+    set_extension_menus, set_viewer_preference, viewer_preference, window_backdrop,
+};
 #[cfg(target_os = "macos")]
 pub use native::{
     accent_color, agent_menu_windows, apply_tabs_mode, capture_agent_picker,

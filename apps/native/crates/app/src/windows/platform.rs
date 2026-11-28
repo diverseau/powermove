@@ -1143,3 +1143,78 @@ pub fn local_time(at_ms: f64, kind: TimeText) -> String {
         }
     }
 }
+
+
+/// Whether a mouse button is held now.
+pub fn mouse_buttons_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+    // SAFETY: plain queries; the high bit means held.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .iter()
+        .any(|&k| unsafe { GetAsyncKeyState(k as i32) } as u16 & 0x8000 != 0)
+}
+/// Whether Powermove is the active app (the foreground window is ours).
+pub fn app_is_active() -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    // SAFETY: plain queries into a local.
+    unsafe {
+        let front = GetForegroundWindow();
+        !front.is_null() && {
+            GetWindowThreadProcessId(front, &mut pid);
+            pid == GetCurrentProcessId()
+        }
+    }
+}
+/// Whether a screen reader (Narrator, NVDA, JAWS) is running.
+pub fn screen_reader_on() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENREADER, SystemParametersInfoW};
+    let mut on = 0i32;
+    // SAFETY: writes the local flag.
+    unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, (&raw mut on).cast(), 0) };
+    on != 0
+}
+/// The app's active window.
+pub fn key_window() -> Option<Retained<NSWindow>> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: a plain query.
+    let front = unsafe { GetForegroundWindow() };
+    (!front.is_null() && app_is_active()).then(|| Rc::new(NativeWindow::from_hwnd(front as isize)))
+}
+/// The event being handled's timestamp (none on Windows: callers use now).
+pub fn current_event_time() -> Option<f64> {
+    None
+}
+/// Brings the app forward.
+pub fn activate_app() {
+    if let Some(window) = pm_shell::front_native_window() {
+        pm_shell::bring_forward(&window);
+    }
+}
+thread_local! {
+    static MAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Marks this thread as the app's main one (called once at launch).
+pub fn mark_main_thread() {
+    MAIN.with(|m| m.set(true));
+}
+/// Whether this is the main thread.
+pub fn on_main_thread() -> bool {
+    MAIN.with(std::cell::Cell::get)
+}
+/// The app's build number (none outside a packaged build).
+pub fn bundle_version() -> String {
+    option_env!("PM_BUILD_NUMBER").unwrap_or_default().to_owned()
+}
+/// The process's CPU time so far, user and kernel, in seconds.
+pub fn process_cpu_seconds() -> f64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: writes the locals for our own process.
+    unsafe { GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) };
+    let seconds = |t: FILETIME| ((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64) as f64 / 10_000_000.;
+    seconds(kernel) + seconds(user)
+}

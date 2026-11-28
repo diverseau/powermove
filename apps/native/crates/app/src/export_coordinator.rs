@@ -1182,7 +1182,7 @@ async fn execute_inner(
     let mut queue_foreground = None;
     loop {
         if frozen.queue.is_some() {
-            let foreground = objc2_app_kit::NSRunningApplication::currentApplication().isActive();
+            let foreground = crate::platform::app_is_active();
             if queue_foreground != Some(foreground) {
                 if let Some(handle) = job.handle.lock().unwrap().as_ref() { handle.queue_foreground(foreground); }
                 queue_foreground = Some(foreground);

@@ -2463,7 +2463,7 @@ impl Controller {
     /// open then is one its owner left open; the kernel decides that when
     /// the call runs (and waits for an agent's edit that is applying).
     pub fn not_editing(&self, cx: &App) -> bool {
-        objc2_app_kit::NSEvent::pressedMouseButtons() == 0
+        !crate::platform::mouse_buttons_down()
             && !self
                 .builtins
                 .gizmos
@@ -2903,9 +2903,7 @@ impl Controller {
                 pm_engine_service::trace::now()
             };
         }
-        objc2::MainThreadMarker::new()
-            .and_then(|main| objc2_app_kit::NSApplication::sharedApplication(main).currentEvent())
-            .map(|e| e.timestamp())
+        crate::platform::current_event_time()
             .filter(|t| t.is_finite() && *t > 0.)
             .unwrap_or_else(pm_engine_service::trace::now)
     }
@@ -5466,7 +5464,10 @@ impl Controller {
                     &self.host.borrow().window,
                     &draft,
                     &pm_shell::tokens(),
+                    #[cfg(target_os = "macos")]
                     objc2::MainThreadMarker::new().expect("menu commands run on the main thread"),
+                    #[cfg(windows)]
+                    (),
                 );
                 cx.spawn(async move |this, cx| {
                     let answer = sheet.result.recv().await;

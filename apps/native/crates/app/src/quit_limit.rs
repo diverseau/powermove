@@ -260,8 +260,19 @@ fn flush_within(
 /// stops the engine jobs this app started (its process group, when it leads
 /// one, as a launched app does), then exits.
 pub fn stop_jobs_and_exit(status: i32) -> ! {
+    // Windows: the engine jobs are in the kill-on-close job the app joined
+    // at launch (`main`); ending the process ends them, and nothing of this
+    // process runs on.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: ends our own process.
+        unsafe { TerminateProcess(GetCurrentProcess(), status as u32) };
+        unreachable!("the process has ended");
+    }
     // SAFETY: plain process calls; this process ignores the SIGTERM it sends
     // itself (blocked in every thread, waited for by one).
+    #[cfg(not(windows))]
     unsafe {
         if libc::getpgrp() == libc::getpid() {
             libc::killpg(libc::getpgrp(), libc::SIGTERM);

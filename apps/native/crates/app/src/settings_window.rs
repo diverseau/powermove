@@ -63,7 +63,7 @@ impl History {
     pub fn current(&self) -> Option<String> {
         self.pages.get(self.at).cloned()
     }
-    #[cfg(test)]
+    #[cfg(any(test, windows))]
     pub fn can(&self) -> (bool, bool) {
         (self.at > 0, self.at + 1 < self.pages.len())
     }

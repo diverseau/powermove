@@ -227,7 +227,7 @@ pub struct StoreWindow {
     pub yours: Vec<Yours>,
     /// The publish being prepared or confirmed, and the sheet asking for it.
     publishing: Option<(crate::publish::Prepared, Option<crate::sheets::OpenSheet>)>,
-    owner: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>,
+    owner: Option<crate::platform::Retained<crate::platform::NSWindow>>,
     /// The extension or repository an install, update or uninstall is running for.
     pub busy: Option<String>,
     pub message: Option<String>,

@@ -1572,7 +1572,7 @@ impl Controller {
     /// The Agent popover's own window, while the panel is shown there (not
     /// docked): what its menus and questions stand on, so answering them
     /// leaves the popover open (a sheet on the editor took key from it).
-    fn agent_popover_window(&self, cx: &mut App) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    fn agent_popover_window(&self, cx: &mut App) -> Option<crate::platform::Retained<crate::platform::NSWindow>> {
         (!self.builtins.agent_docked)
             .then(|| self.builtins.windows.get("agent").copied())
             .flatten()
@@ -3673,7 +3673,7 @@ impl Controller {
                     let native = crate::platform::ns_window(window);
                     let editor_handle = native.as_ref()
                         .filter(|native| {
-                            objc2::rc::Retained::as_ptr(native) == objc2::rc::Retained::as_ptr(&editor)
+                            crate::platform::Retained::as_ptr(native) == crate::platform::Retained::as_ptr(&editor)
                         })
                         .map(|_| current)
                         .or(self.close_window);
@@ -3874,19 +3874,30 @@ impl Controller {
                         input["html"].as_str().unwrap_or_default(),
                         dark,
                     );
-                    let parent = crate::platform::ns_window(window)
-                        .unwrap_or_else(|| self.host.borrow().window.clone());
-                    let viewer = pm_compat_host::visual::show(
-                        Some(&parent),
-                        input["id"].as_str().unwrap_or_default(),
-                        input["title"].as_str().unwrap_or("Visualization"),
-                        &document,
-                        input["height"].as_f64().unwrap_or(360.),
-                    );
-                    // An ordinary window: forward only while Powermove is
-                    // active, otherwise behind the other apps (P-CHILD).
-                    gpui_macos::child_window::present(&viewer, true);
-                    Ok(Value::Null)
+                    // Windows: the visualization is a WebKit page on macOS;
+                    // it waits for the WebView2 page host.
+                    #[cfg(windows)]
+                    let shown = {
+                        let _ = document;
+                        Err(pm_compat_host::UNAVAILABLE.into())
+                    };
+                    #[cfg(target_os = "macos")]
+                    let shown = {
+                        let parent = crate::platform::ns_window(window)
+                            .unwrap_or_else(|| self.host.borrow().window.clone());
+                        let viewer = pm_compat_host::visual::show(
+                            Some(&parent),
+                            input["id"].as_str().unwrap_or_default(),
+                            input["title"].as_str().unwrap_or("Visualization"),
+                            &document,
+                            input["height"].as_f64().unwrap_or(360.),
+                        );
+                        // An ordinary window: forward only while Powermove is
+                        // active, otherwise behind the other apps (P-CHILD).
+                        gpui_macos::child_window::present(&viewer, true);
+                        Ok(Value::Null)
+                    };
+                    shown
                 }
                 "agent.media" => {
                     // A file or address a reply names. The reply chose the path,
@@ -4017,7 +4028,7 @@ impl Controller {
                     use crate::alert::{Alert, Button};
                     // The request comes through the editor's window, never
                     // the popover's: the sheet's window is looked up.
-                    let on: objc2::rc::Retained<objc2_app_kit::NSWindow> = consent_window(
+                    let on: crate::platform::Retained<crate::platform::NSWindow> = consent_window(
                         self.agent_popover_window(cx),
                         crate::platform::ns_window(window),
                         self.host.borrow().window.clone(),

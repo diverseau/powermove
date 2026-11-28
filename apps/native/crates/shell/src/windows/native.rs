@@ -1461,3 +1461,124 @@ fn chooser_choices(spec: &crate::ChooserSpec) -> Vec<Choice> {
     }
     out
 }
+
+/// A popover's frame (the Agent popover, undo's confirmation): rounded by
+/// the system's own corner, its shadow from DWM. Its glass is the drawn
+/// material's; the frame only rounds and lifts it.
+pub fn popover_frame(w: &gpui::Window, _t: &Tokens) {
+    round_corners(w);
+}
+/// A window over the native material (the panel library, Settings): the
+/// system's rounded corners; the material is drawn by its content.
+pub fn window_backdrop(w: &gpui::Window, _t: &Tokens) {
+    round_corners(w);
+}
+fn round_corners(w: &gpui::Window) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    let Some(native) = NativeWindow::of(w) else {
+        return;
+    };
+    let preference = DWMWCP_ROUND;
+    // SAFETY: sets an attribute of our own window from a local value.
+    unsafe {
+        DwmSetWindowAttribute(
+            native.hwnd() as _,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const preference).cast(),
+            std::mem::size_of_val(&preference) as u32,
+        )
+    };
+}
+/// Resizes `w` to `height` (at most `tallest`), its top edge kept.
+pub fn resize_from_top(w: &gpui::Window, height: f32, tallest: f32, _cx: &mut gpui::App) {
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{
+            GetClientRect, GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
+        },
+    };
+    let Some(native) = NativeWindow::of(w) else {
+        return;
+    };
+    let height = height.min(tallest).max(1.);
+    if (f32::from(w.viewport_size().height) - height).abs() < 0.5 {
+        return;
+    }
+    let hwnd = native.hwnd() as _;
+    let (mut frame, mut client) = (RECT { left: 0, top: 0, right: 0, bottom: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
+    // SAFETY: reads and sizes our own window; its top-left stays.
+    unsafe {
+        GetWindowRect(hwnd, &mut frame);
+        GetClientRect(hwnd, &mut client);
+        let target = (height * w.scale_factor()).round() as i32;
+        let frame_h = (frame.bottom - frame.top) + target - client.bottom;
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            frame.right - frame.left,
+            frame_h,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+/// Tabs or separate windows (Settings › General): Windows shows each
+/// editor as its own window either way; the choice is kept.
+pub fn apply_tabs_mode(tabs: bool) {
+    crate::set_tabs_mode(tabs);
+}
+/// Closes `window` as its close button would (the app may still refuse).
+pub fn request_close(window: &NativeWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+    // SAFETY: posts to our own window; a stale handle fails harmlessly.
+    unsafe { PostMessageW(window.hwnd() as _, WM_CLOSE, 0, 0) };
+}
+thread_local! {
+    static EXTENSION_MENUS: RefCell<Vec<ExtensionMenuSection>> = const { RefCell::new(Vec::new()) };
+}
+/// The extensions' menu sections, for the drawn menu bar.
+pub fn set_extension_menus(sections: &[ExtensionMenuSection]) {
+    EXTENSION_MENUS.with(|m| *m.borrow_mut() = sections.to_vec());
+}
+pub fn extension_menus() -> Vec<ExtensionMenuSection> {
+    EXTENSION_MENUS.with(|m| m.borrow().clone())
+}
+/// The windows the Agent's menus belong to: `window` and its owner.
+pub fn agent_menu_windows(window: &NativeWindow) -> Vec<usize> {
+    let mut keys = vec![window.hwnd() as usize];
+    if let Some(parent) = window.parentWindow() {
+        keys.push(parent.hwnd() as usize);
+    }
+    keys
+}
+fn viewer_preferences_file() -> Option<std::path::PathBuf> {
+    Some(
+        pm_os::dirs::local_application_support()?
+            .join("Powermove")
+            .join("viewer-preferences.json"),
+    )
+}
+fn viewer_preferences() -> serde_json::Map<String, serde_json::Value> {
+    viewer_preferences_file()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+/// A viewer preference (View ▸ Show …), `default` until it is set.
+pub fn viewer_preference(key: &str, default: bool) -> bool {
+    viewer_preferences().get(key).and_then(serde_json::Value::as_bool).unwrap_or(default)
+}
+pub fn set_viewer_preference(key: &str, value: bool) {
+    let Some(path) = viewer_preferences_file() else {
+        return;
+    };
+    let mut all = viewer_preferences();
+    all.insert(key.to_owned(), value.into());
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, serde_json::to_vec(&all).unwrap_or_default());
+}

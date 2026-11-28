@@ -16,3 +16,8 @@ pub fn pick(_window: &crate::native::NativeWindow) -> async_channel::Receiver<Pi
     let _ = tx.try_send(None);
     rx
 }
+
+/// Ends a pick over `window` (none runs on Windows yet).
+pub fn cancel_over(_window: &crate::native::NativeWindow) -> bool {
+    false
+}

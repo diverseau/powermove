@@ -11,3 +11,5 @@ path = "src/lib.rs"
 
 [dependencies]
 parking_lot = "0.12.1"
+pm-shell = { path = "../shell" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

@@ -93,9 +93,7 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
 
                         "focus" => {
                             v.host.borrow().window.makeKeyAndOrderFront(None);
-                            let app=objc2_app_kit::NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
-                            #[allow(deprecated)]
-                            app.activateIgnoringOtherApps(true);
+                            crate::platform::activate_app();
                         },
                         "open" => {
                             let path = std::path::PathBuf::from(r["path"].as_str().ok_or_else(|| anyhow::anyhow!("missing path"))?);
@@ -228,12 +226,9 @@ pub fn install(entity: &Entity<Controller>, cx: &mut App) {
                         _ => anyhow::bail!("unknown perf operation"),
                     }
                     let coedit=(op=="coedit_metrics").then(|| {
-                        let mut usage:libc::rusage=unsafe{std::mem::zeroed()};
-                        unsafe{libc::getrusage(libc::RUSAGE_SELF,&mut usage);}
-                        let seconds=|t:libc::timeval|t.tv_sec as f64+t.tv_usec as f64/1_000_000.;
                         let timeline=v.builtins.timeline.as_ref().map(|t|t.read(cx).agent_ink_metrics());
                         json!({"shell_frames":v.host.borrow().agent_effect_frames(),"timeline":timeline,
-                            "process_cpu_s":seconds(usage.ru_utime)+seconds(usage.ru_stime)})
+                            "process_cpu_s":crate::platform::process_cpu_seconds()})
                     });
                     let status = v.viewer.as_ref().map(|v| v.status());
                     let frame = status.as_ref().and_then(|s| s.frame.as_ref());

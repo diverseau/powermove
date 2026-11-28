@@ -966,6 +966,191 @@ pub mod watch {
 /// The directories to read again for `events` under `root`: an event names
 /// a file or folder, so its parent is read (and the folder itself, when it
 /// is one). `None`: read the whole tree again.
+#[cfg(windows)]
+pub mod watch {
+    //! `ReadDirectoryChangesW` on each folder tree, one thread per root,
+    //! batched by `latency` as FSEvents batches them: the same events
+    //! (`path`, flags) as the macOS watch, so `dirty_dirs` reads them alike.
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
+            FILE_NOTIFY_CHANGE_CREATION, FILE_NOTIFY_CHANGE_DIR_NAME,
+            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+            FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            OPEN_EXISTING, ReadDirectoryChangesW,
+        },
+        System::IO::CancelIoEx,
+    };
+
+    /// The tree must be scanned again (events were dropped).
+    pub const MUST_SCAN: u32 = 0x1 | 0x2 | 0x4;
+    /// The watched root itself moved or went away.
+    pub const ROOT_CHANGED: u32 = 0x20;
+    /// A path under a root and what happened (flags as FSEvents'; 0 for an
+    /// ordinary change).
+    pub type Event = (PathBuf, u32);
+
+    struct Root {
+        handle: HANDLE,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+    // SAFETY: the directory handle is used by its thread and cancelled from
+    // Drop, both thread-safe Win32 calls.
+    unsafe impl Send for Root {}
+
+    pub struct Watch {
+        roots: Vec<Root>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Watch {
+        pub fn new(
+            paths: &[PathBuf],
+            latency: f64,
+            sink: impl Fn(Vec<Event>) + Send + 'static,
+        ) -> Option<Self> {
+            if paths.is_empty() {
+                return None;
+            }
+            let sink: Arc<dyn Fn(Vec<Event>) + Send + Sync> = {
+                let sink = std::sync::Mutex::new(sink);
+                Arc::new(move |events| (sink.lock().unwrap())(events))
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut roots = vec![];
+            for path in paths {
+                let wide: Vec<u16> = path.as_os_str().encode_wide_null();
+                // SAFETY: opens the folder for change notifications only.
+                let handle = unsafe {
+                    CreateFileW(
+                        wide.as_ptr(),
+                        FILE_LIST_DIRECTORY,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        std::ptr::null(),
+                        OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if handle == INVALID_HANDLE_VALUE {
+                    continue;
+                }
+                let (root, sink, stop, raw) = (path.clone(), sink.clone(), stop.clone(), handle as usize);
+                let thread = std::thread::Builder::new()
+                    .name("linked-folders".into())
+                    .spawn(move || run(raw as HANDLE, root, latency, sink, stop))
+                    .ok();
+                roots.push(Root { handle, thread });
+            }
+            (!roots.is_empty()).then_some(Self { roots, stop })
+        }
+    }
+
+    fn run(
+        handle: HANDLE,
+        root: PathBuf,
+        latency: f64,
+        sink: Arc<dyn Fn(Vec<Event>) + Send + Sync>,
+        stop: Arc<AtomicBool>,
+    ) {
+        let mut buffer = vec![0u32; 16 * 1024];
+        let mut pending: Vec<Event> = vec![];
+        let mut since: Option<std::time::Instant> = None;
+        while !stop.load(Ordering::Acquire) {
+            let mut returned = 0u32;
+            // SAFETY: a synchronous read into our aligned buffer; Drop
+            // cancels it with CancelIoEx.
+            let ok = unsafe {
+                ReadDirectoryChangesW(
+                    handle,
+                    buffer.as_mut_ptr().cast(),
+                    (buffer.len() * 4) as u32,
+                    1,
+                    FILE_NOTIFY_CHANGE_FILE_NAME
+                        | FILE_NOTIFY_CHANGE_DIR_NAME
+                        | FILE_NOTIFY_CHANGE_SIZE
+                        | FILE_NOTIFY_CHANGE_LAST_WRITE
+                        | FILE_NOTIFY_CHANGE_CREATION,
+                    &mut returned,
+                    std::ptr::null_mut(),
+                    None,
+                )
+            };
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            if ok == 0 {
+                // The root went away (or the read failed): its tree is gone.
+                sink(vec![(root.clone(), ROOT_CHANGED)]);
+                break;
+            }
+            if returned == 0 {
+                // Too many changes for the buffer: scan again.
+                pending.push((root.clone(), MUST_SCAN));
+            } else {
+                let mut offset = 0usize;
+                loop {
+                    // SAFETY: the system wrote `returned` bytes of records,
+                    // each DWORD-aligned with its own next offset.
+                    let info = unsafe {
+                        &*(buffer.as_ptr().cast::<u8>().add(offset) as *const FILE_NOTIFY_INFORMATION)
+                    };
+                    let name = unsafe {
+                        std::slice::from_raw_parts(
+                            info.FileName.as_ptr(),
+                            info.FileNameLength as usize / 2,
+                        )
+                    };
+                    pending.push((root.join(String::from_utf16_lossy(name)), 0));
+                    if info.NextEntryOffset == 0 {
+                        break;
+                    }
+                    offset += info.NextEntryOffset as usize;
+                }
+            }
+            let start = *since.get_or_insert_with(std::time::Instant::now);
+            if start.elapsed().as_secs_f64() >= latency {
+                sink(std::mem::take(&mut pending));
+                since = None;
+            } else {
+                // Gather the burst, then deliver it once.
+                std::thread::sleep(std::time::Duration::from_secs_f64(latency));
+                sink(std::mem::take(&mut pending));
+                since = None;
+            }
+        }
+    }
+
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            for root in &mut self.roots {
+                // SAFETY: cancels the root thread's pending read, then the
+                // handle closes once the thread has left it.
+                unsafe { CancelIoEx(root.handle, std::ptr::null()) };
+                if let Some(thread) = root.thread.take() {
+                    let _ = thread.join();
+                }
+                unsafe { CloseHandle(root.handle) };
+            }
+        }
+    }
+
+    trait WideNull {
+        fn encode_wide_null(&self) -> Vec<u16>;
+    }
+    impl WideNull for std::ffi::OsStr {
+        fn encode_wide_null(&self) -> Vec<u16> {
+            use std::os::windows::ffi::OsStrExt;
+            self.encode_wide().chain(Some(0)).collect()
+        }
+    }
+}
+
 pub fn dirty_dirs(root: &Path, events: &[(PathBuf, u32)]) -> Option<BTreeSet<PathBuf>> {
     #[cfg(target_os = "macos")]
     let (must, root_changed) = (watch::MUST_SCAN, watch::ROOT_CHANGED);

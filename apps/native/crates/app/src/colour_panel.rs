@@ -54,7 +54,7 @@ thread_local! { static WATCH: RefCell<Option<Retained<Watch>>> = const { RefCell
 /// closes it (or that window closes), with the colour if they changed it.
 pub fn choose(
     initial: Option<u32>,
-    parent: Option<objc2::rc::Retained<objc2_app_kit::NSWindow>>,
+    parent: Option<crate::platform::Retained<crate::platform::NSWindow>>,
 ) -> async_channel::Receiver<Option<String>> {
     let mtm = MainThreadMarker::new().unwrap();
     let (tx, rx) = async_channel::bounded(1);
@@ -141,7 +141,7 @@ pub fn menu(
     });
 }
 /// The AppKit window behind a GPUI window.
-fn editor_window(window: &gpui::Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+fn editor_window(window: &gpui::Window) -> Option<crate::platform::Retained<crate::platform::NSWindow>> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
     else {

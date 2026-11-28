@@ -12,6 +12,9 @@ pub use crate::surfaces::sheet_layout;
 #[cfg(target_os = "macos")]
 #[path = "dialogs_appkit.rs"]
 pub mod appkit;
+#[cfg(windows)]
+#[path = "windows/dialogs_form_sheet.rs"]
+pub mod appkit;
 #[path = "dialogs_kernel.rs"]
 pub mod kernel;
 #[cfg(test)]

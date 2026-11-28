@@ -117,6 +117,19 @@ impl Job {
         Ok(())
     }
 
+    /// Puts this process (and every process it starts from now on) in the
+    /// job: when the job's last handle closes, with this process, they end.
+    pub fn assign_self(&self) -> std::io::Result<()> {
+        use windows_sys::Win32::System::{
+            JobObjects::AssignProcessToJobObject, Threading::GetCurrentProcess,
+        };
+        // SAFETY: a live job handle and this process's pseudo-handle.
+        if unsafe { AssignProcessToJobObject(self.0, GetCurrentProcess()) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Ends every process in the job.
     pub fn terminate(&self) {
         // SAFETY: a live job handle.

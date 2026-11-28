@@ -1422,3 +1422,53 @@ mod open_url_tests {
         assert!(super::open_url("https://example.com/never-opened"));
     }
 }
+
+
+/// Whether a mouse button is held now.
+pub fn mouse_buttons_down() -> bool {
+    NSEvent::pressedMouseButtons() != 0
+}
+/// Whether Powermove is the active app.
+pub fn app_is_active() -> bool {
+    NSRunningApplication::currentApplication().isActive()
+}
+/// Whether a screen reader (VoiceOver) is running.
+pub fn screen_reader_on() -> bool {
+    NSWorkspace::sharedWorkspace().isVoiceOverEnabled()
+}
+/// The app's key window.
+pub fn key_window() -> Option<Retained<NSWindow>> {
+    let mtm = MainThreadMarker::new()?;
+    NSApplication::sharedApplication(mtm).keyWindow()
+}
+/// The event being handled's timestamp (seconds since boot), if any.
+pub fn current_event_time() -> Option<f64> {
+    MainThreadMarker::new()
+        .and_then(|main| NSApplication::sharedApplication(main).currentEvent())
+        .map(|e| e.timestamp())
+}
+/// Brings the app forward.
+pub fn activate_app() {
+    let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+}
+/// Whether this is the main thread.
+pub fn on_main_thread() -> bool {
+    MainThreadMarker::new().is_some()
+}
+/// The app's build number (`CFBundleVersion`), empty outside a bundle.
+pub fn bundle_version() -> String {
+    objc2_foundation::NSBundle::mainBundle()
+        .objectForInfoDictionaryKey(&NSString::from_str("CFBundleVersion"))
+        .and_then(|v| v.downcast::<NSString>().ok())
+        .map(|v| v.to_string())
+        .unwrap_or_default()
+}
+/// The process's CPU time so far, user and system, in seconds.
+pub fn process_cpu_seconds() -> f64 {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1_000_000.;
+    seconds(usage.ru_utime) + seconds(usage.ru_stime)
+}

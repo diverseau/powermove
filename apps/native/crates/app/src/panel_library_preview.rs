@@ -20,6 +20,7 @@ const COVER_STACK: usize = 8 * 1024 * 1024;
 /// Shared system font database across cover captures: scanning macOS system
 /// fonts takes hundreds of milliseconds, so build it once per process instead
 /// of once per panel card.
+#[cfg(target_os = "macos")]
 fn cover_text_system() -> Arc<gpui_parley::ParleyTextSystem> {
     static TEXT: OnceLock<Arc<gpui_parley::ParleyTextSystem>> = OnceLock::new();
     TEXT.get_or_init(|| {
@@ -80,6 +81,23 @@ pub(super) fn capture_streaming(
         .and_then(|thread| thread.join().ok());
 }
 
+/// Windows draws no covers yet: GPUI has no headless Direct3D renderer to
+/// draw a panel offscreen, so the library shows its cards' placeholders.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn capture_covers(
+    _kernel: pm_kernel::KernelHandle,
+    _project: Option<String>,
+    _cards: Vec<PanelCard>,
+    _live: HashMap<String, Publication>,
+    _tokens: pm_design::Tokens,
+    _dir: PathBuf,
+    _cancel: Arc<std::sync::atomic::AtomicBool>,
+    _on_image: impl FnMut(String, Vec<u8>),
+) {
+}
+
+#[cfg(target_os = "macos")]
 #[allow(clippy::too_many_arguments)]
 fn capture_covers(
     kernel: pm_kernel::KernelHandle,

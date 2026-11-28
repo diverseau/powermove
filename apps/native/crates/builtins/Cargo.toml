@@ -48,5 +48,6 @@ pm-runtime-v8 = { path = "../runtime-v8", features = ["macos-sandbox"] }
 
 [target.'cfg(windows)'.dependencies]
 pm-os = { path = "../os" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
