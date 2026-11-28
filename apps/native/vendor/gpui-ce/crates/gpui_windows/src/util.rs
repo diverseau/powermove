@@ -157,8 +157,54 @@ pub(crate) fn logical_point(x: f32, y: f32, scale_factor: f32) -> Point<Pixels> 
 }
 
 // https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/apply-windows-themes
+/// The app's own appearance when it sets one (POWERMOVE P-APPEARANCE):
+/// 0 follows the system, 1 is light, 2 is dark.
+static APPEARANCE_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The appearance the app chose ([`set_appearance_override`]), if any.
+pub fn appearance_override() -> Option<WindowAppearance> {
+    match APPEARANCE_OVERRIDE.load(std::sync::atomic::Ordering::Acquire) {
+        1 => Some(WindowAppearance::Light),
+        2 => Some(WindowAppearance::Dark),
+        _ => None,
+    }
+}
+
+/// Main thread: every window takes `appearance` (or the system's again for
+/// `None`), as an app's `NSAppearance` does on macOS. Each window hears it
+/// as it hears the system's theme change, on its next message.
+pub fn set_appearance_override(appearance: Option<WindowAppearance>) {
+    use windows::Win32::{
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{EnumThreadWindows, PostMessageW, WM_SETTINGCHANGE},
+    };
+    let value = match appearance {
+        None => 0,
+        Some(WindowAppearance::Light | WindowAppearance::VibrantLight) => 1,
+        Some(WindowAppearance::Dark | WindowAppearance::VibrantDark) => 2,
+    };
+    APPEARANCE_OVERRIDE.store(value, std::sync::atomic::Ordering::Release);
+    static AREA: &[u16] = &[
+        b'I' as u16, b'm' as u16, b'm' as u16, b'e' as u16, b'r' as u16, b's' as u16,
+        b'i' as u16, b'v' as u16, b'e' as u16, b'C' as u16, b'o' as u16, b'l' as u16,
+        b'o' as u16, b'r' as u16, b'S' as u16, b'e' as u16, b't' as u16, 0,
+    ];
+    unsafe extern "system" fn post(window: HWND, _: LPARAM) -> windows::core::BOOL {
+        // SAFETY: a static NUL-terminated area name, as the system sends.
+        let _ = unsafe {
+            PostMessageW(Some(window), WM_SETTINGCHANGE, WPARAM(0), LPARAM(AREA.as_ptr() as isize))
+        };
+        windows::core::BOOL(1)
+    }
+    // SAFETY: enumerates this thread's top-level windows.
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(post), LPARAM(0)) };
+}
+
 #[inline]
 pub(crate) fn system_appearance() -> Result<WindowAppearance> {
+    if let Some(appearance) = appearance_override() {
+        return Ok(appearance);
+    }
     let ui_settings = UISettings::new()?;
     let foreground_color = ui_settings.GetColorValue(UIColorType::Foreground)?;
     // If the foreground is light, then is_color_light will evaluate to true,

@@ -55,6 +55,14 @@ pub fn settings() -> Accessibility {
 /// The light or dark scheme apps are asked to use
 /// (`HKCU\…\Themes\Personalize\AppsUseLightTheme`).
 pub fn system_scheme() -> Scheme {
+    // The app's own choice (Settings › Appearance) wins over the system's.
+    match gpui_windows::appearance_override() {
+        Some(gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight) => {
+            return Scheme::Light;
+        }
+        Some(_) => return Scheme::Dark,
+        None => {}
+    }
     if system::apps_use_light_theme() {
         Scheme::Light
     } else {
@@ -250,19 +258,53 @@ pub fn send_menu_command(name: &str) {
 /// Checkmarks for View ▸ 3D: the drawn menu asks `on` as it opens.
 pub fn check_view3d(_on: &dyn Fn(&str, &str) -> bool) {}
 
+/// A top-level window by its Win32 handle, with its GPUI handle (macOS: the
+/// `NSWindow` a host keeps).
+#[derive(Clone, Copy, Debug)]
+pub struct NativeWindow {
+    hwnd: isize,
+    handle: Option<gpui::AnyWindowHandle>,
+}
+impl PartialEq for NativeWindow {
+    fn eq(&self, other: &Self) -> bool {
+        self.hwnd == other.hwnd
+    }
+}
+impl NativeWindow {
+    /// The window behind a GPUI window.
+    pub fn of(window: &gpui::Window) -> Option<Self> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let RawWindowHandle::Win32(raw) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+        else {
+            return None;
+        };
+        Some(Self {
+            hwnd: raw.hwnd.get(),
+            handle: Some(window.window_handle()),
+        })
+    }
+    /// A window known only by its handle (a dialog's owner).
+    pub fn from_hwnd(hwnd: isize) -> Self {
+        Self { hwnd, handle: None }
+    }
+    pub fn hwnd(&self) -> isize {
+        self.hwnd
+    }
+    pub fn handle(&self) -> Option<gpui::AnyWindowHandle> {
+        self.handle
+    }
+    /// Shown on screen and not minimized.
+    pub fn is_visible(&self) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+        let hwnd = self.hwnd as *mut core::ffi::c_void;
+        // SAFETY: plain queries; a stale handle answers false.
+        unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+    }
+}
+
 /// Whether `window` shows on screen (not minimized).
 pub fn window_shown(window: &gpui::Window) -> bool {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
-    let Ok(handle) = HasWindowHandle::window_handle(window) else {
-        return false;
-    };
-    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-        return false;
-    };
-    let hwnd = handle.hwnd.get() as *mut core::ffi::c_void;
-    // SAFETY: the window's own live handle.
-    unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+    NativeWindow::of(window).is_some_and(|w| w.is_visible())
 }
 
 /// Every editor window's host, front first.
@@ -281,7 +323,7 @@ fn hosts() -> Vec<Rc<RefCell<Host>>> {
 /// What an editor window's chrome needs, kept by its host: the toolbar's
 /// state, the document's title, and the keys and commands it routes.
 pub struct Host {
-    pub window: gpui::AnyWindowHandle,
+    pub window: Rc<NativeWindow>,
     window_id: gpui::WindowId,
     /// The window's bounds in screen points `[x, y, width, height]`,
     /// top-left, as of its last frame.
@@ -360,8 +402,8 @@ impl Host {
         cx: &mut gpui::App,
     ) -> (Rc<RefCell<Self>>, async_channel::Receiver<Command>) {
         let (sender, receiver) = async_channel::unbounded();
-        let window = w.window_handle();
-        let window_id = window.window_id();
+        let window_id = w.window_handle().window_id();
+        let window = Rc::new(NativeWindow::of(w).unwrap_or(NativeWindow::from_hwnd(0)));
         let host = Rc::new(RefCell::new(Host {
             window,
             window_id,
@@ -717,7 +759,11 @@ impl Host {
     }
     pub fn system(&self, name: &str) -> bool {
         match name {
-            "quit" | "closeWindow" | "closeTab" => {
+            "quit" => {
+                quit();
+                true
+            }
+            "closeWindow" | "closeTab" => {
                 let _ = self.sender.try_send(Command {
                     name: format!("window.{name}"),
                     args: vec![],
@@ -818,4 +864,103 @@ pub(crate) fn chord(k: &gpui::Keystroke) -> String {
     };
     out.push_str(key);
     out
+}
+
+thread_local! {
+    /// Where Quit and Ctrl+Q go once the app's quit coordinator is up
+    /// ([`set_quit_hook`]); before it, the app ends at once.
+    static QUIT_HOOK: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+/// From now on Quit and Ctrl+Q call `hook` (the quit coordinator).
+pub fn set_quit_hook(hook: impl Fn() + 'static) {
+    QUIT_HOOK.with(|h| *h.borrow_mut() = Some(std::rc::Rc::new(hook)));
+}
+/// Quit's action: the quit coordinator when it is up, else [`terminate`].
+pub fn quit() {
+    match QUIT_HOOK.with(|h| h.borrow().clone()) {
+        Some(hook) => hook(),
+        None => terminate(),
+    }
+}
+/// Main thread: ends the run loop, as `terminate:` does on macOS.
+pub fn terminate() {
+    // SAFETY: posts WM_QUIT to the calling (main) thread's queue.
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+}
+
+thread_local! {
+    static ACTIVITY: std::cell::RefCell<Vec<async_channel::Sender<bool>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+/// Main thread: `true` each time Powermove becomes the active app (one of its
+/// windows comes to the front from another app's), `false` when another
+/// app's does, as AppKit's `NSApplicationDidBecomeActiveNotification` and
+/// `…DidResignActive…`.
+pub fn app_activity() -> async_channel::Receiver<bool> {
+    use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EVENT_SYSTEM_FOREGROUND, GetWindowThreadProcessId, WINEVENT_OUTOFCONTEXT,
+    };
+    unsafe extern "system" fn foreground(
+        _: HWINEVENTHOOK,
+        _: u32,
+        window: windows_sys::Win32::Foundation::HWND,
+        _: i32,
+        _: i32,
+        _: u32,
+        _: u32,
+    ) {
+        let mut pid = 0;
+        // SAFETY: a window handle from the event; the pid is written to a local.
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        let ours = pid == std::process::id();
+        if ours != ACTIVE.with(|a| a.replace(ours)) {
+            ACTIVITY.with(|a| {
+                a.borrow_mut().retain(|tx| {
+                    let _ = tx.try_send(ours);
+                    !tx.is_closed()
+                })
+            });
+        }
+    }
+    let (tx, rx) = async_channel::unbounded();
+    let first = ACTIVITY.with(|a| {
+        let mut a = a.borrow_mut();
+        a.push(tx);
+        a.len() == 1
+    });
+    if first {
+        // SAFETY: an out-of-context hook delivered on this thread's message
+        // loop, kept for the process.
+        unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                std::ptr::null_mut(),
+                Some(foreground),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+        }
+    }
+    rx
+}
+/// Main thread: a message each time Powermove becomes the active app.
+pub fn app_activations() -> async_channel::Receiver<()> {
+    let activity = app_activity();
+    let (tx, rx) = async_channel::unbounded();
+    std::thread::Builder::new()
+        .name("pm-activations".into())
+        .spawn(move || {
+            while let Ok(active) = activity.recv_blocking() {
+                if active && tx.send_blocking(()).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok();
+    rx
 }

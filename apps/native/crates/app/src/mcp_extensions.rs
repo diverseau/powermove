@@ -3,7 +3,7 @@
 use objc2::MainThreadMarker;
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSRunLoop};
 use pm_compat_host::{
-    DomPanelHost, HostEvent, MacDomHost, PanelSlot, PanelSpec, Rect, StoreDataStores, SyncHandler,
+    DomPanelHost, HostEvent, DomHost, PanelSlot, PanelSpec, Rect, StoreDataStores, SyncHandler,
     Trust,
 };
 use pm_compat_runner::host::ExtensionHost;
@@ -50,7 +50,7 @@ impl SyncHandler for Feedback {
     }
 }
 struct Page {
-    web: MacDomHost,
+    web: DomHost,
     feedback: Rc<Feedback>,
     view: u64,
     ready: bool,
@@ -76,7 +76,7 @@ impl Page {
                 sink(message);
             }
         });
-        let mut web = MacDomHost::new_remote_dom(
+        let mut web = DomHost::new_remote_dom(
             MainThreadMarker::new().expect("MCP pages stay on main"),
             Trust::Trusted,
             feedback.clone(),

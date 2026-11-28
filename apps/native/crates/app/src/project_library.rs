@@ -858,6 +858,12 @@ mod fit_title_tests {
     }
 }
 /// A moment as the system writes a short day and time ("Nov 14, 11:12 PM").
+#[cfg(windows)]
+fn exact_time(at_ms: i64) -> String {
+    use crate::platform::{TimeText, local_time};
+    local_time(at_ms as f64, TimeText::DayClock)
+}
+#[cfg(target_os = "macos")]
 fn exact_time(at_ms: i64) -> String {
     use objc2_foundation::{NSDate, NSDateFormatter, NSString};
     let formatter = NSDateFormatter::new();

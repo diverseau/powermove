@@ -76,6 +76,8 @@ pub use native::{
 pub use native::{
     bring_forward, quit_blocker_window, set_extension_menus, set_quit_hook, show_in_tab_group,
 };
+#[cfg(windows)]
+pub use native::{NativeWindow, app_activations, app_activity, quit, set_quit_hook, terminate};
 pub(crate) use macos::open_settings;
 pub use macos::{
     Finish, Gate, OpenUrls, left_button_held, open_editor, run, run_gated, run_integrated, smoke,

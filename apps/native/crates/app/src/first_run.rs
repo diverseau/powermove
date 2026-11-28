@@ -1734,7 +1734,8 @@ pub fn spawn_watch(profile: PathBuf, tx: async_channel::Sender<Message>) {
 }
 /// Durable onboarding marker. Written last, so a closed window runs it again.
 pub fn write_marker(profile: &Path, choices: &serde_json::Value) -> std::io::Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    use pm_os::fs::OpenOptionsExt;
+    use std::io::Write;
     let mut record = choices.clone();
     record["version"] = 1.into();
     let marker = pm_first_launch::ONBOARDING_MARKER;
@@ -2371,6 +2372,28 @@ static CHIME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 /// The original scene's sound, once, with the animation. Reduce Motion is silent.
 /// Plays on a background thread so CoreAudio initialization never stalls the
 /// intro's animation frames on the main UI thread.
+#[cfg(windows)]
+fn play_chime() {
+    use windows_sys::Win32::{
+        Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
+        UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW},
+    };
+    const SOUND: &[u8] = include_bytes!("../assets/onboarding-chime.wav");
+    let mut animate = 1i32;
+    // SAFETY: a BOOL out-parameter for the query.
+    unsafe {
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animate).cast(), 0);
+    }
+    if animate == 0 {
+        return;
+    }
+    CHIME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // SAFETY: the sound is static, so it outlives the asynchronous play.
+    unsafe {
+        PlaySoundW(SOUND.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    }
+}
+#[cfg(target_os = "macos")]
 fn play_chime() {
     use objc2::{AnyThread, MainThreadMarker};
     use objc2_app_kit::{NSSound, NSWorkspace};
@@ -2403,6 +2426,11 @@ fn play_chime() {
 }
 fn stop_chime() {
     CHIME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    // SAFETY: no sound stops whatever this process is playing.
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::Media::Audio::PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0);
+    }
 }
 #[cfg(test)]
 #[path = "first_run_tests.rs"]

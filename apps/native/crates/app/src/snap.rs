@@ -142,7 +142,12 @@ pub fn snap_with_rulers(
     }
     (offset, guides)
 }
+/// The system's alignment feedback when a move catches a guide (Windows
+/// trackpads give none).
+#[cfg(windows)]
+pub fn haptic() {}
 /// The system's alignment feedback when a move catches a guide.
+#[cfg(target_os = "macos")]
 pub fn haptic() {
     use objc2_app_kit::{
         NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime,

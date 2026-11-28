@@ -7,8 +7,7 @@
 use crate::cloud::Items as _;
 use crate::sheets::{OpenSheet, from_surface};
 use gpui::{App, AsyncApp, Global};
-use objc2::rc::Retained;
-use objc2_app_kit::NSWindow;
+use crate::platform::{NSWindow, Retained};
 use pm_agents::edge::{Chunk, Net, NetRequest, Secrets};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,13 +17,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Keychain;
 impl Secrets for Keychain {
     fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
-        crate::cloud::keychain::Mac.read(service, account)
+        crate::cloud::keychain::System.read(service, account)
     }
     fn write(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
-        crate::cloud::keychain::Mac.write(service, account, bytes)
+        crate::cloud::keychain::System.write(service, account, bytes)
     }
     fn delete(&self, service: &str, account: &str) -> Result<(), String> {
-        crate::cloud::keychain::Mac.delete(service, account)
+        crate::cloud::keychain::System.delete(service, account)
     }
 }
 

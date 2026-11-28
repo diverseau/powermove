@@ -189,15 +189,7 @@ impl Sync {
 
 /// An open directory descriptor follows Finder renames and moves on its volume.
 fn directory_path(file: &std::fs::File) -> Option<std::path::PathBuf> {
-    use std::os::fd::AsRawFd;
-    let mut bytes = [0u8; 1024];
-    // SAFETY: F_GETPATH writes at most MAXPATHLEN bytes to this live buffer.
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, bytes.as_mut_ptr()) } != 0 {
-        return None;
-    }
-    let end = bytes.iter().position(|b| *b == 0)?;
-    use std::os::unix::ffi::OsStringExt;
-    Some(std::ffi::OsString::from_vec(bytes[..end].to_vec()).into())
+    pm_os::fs::handle_path(file)
 }
 
 #[cfg(test)]

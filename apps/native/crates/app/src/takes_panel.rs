@@ -336,6 +336,18 @@ fn unique() -> String {
 }
 /// Same-day takes read as a clock time, older ones as a short date (v1), in
 /// the system's own formats; the tooltip gives both.
+#[cfg(windows)]
+fn when(at: f64) -> (String, String) {
+    use crate::platform::{TimeText, local_time};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |d| d.as_millis() as f64);
+    let same_day = local_time(at, TimeText::Medium).split(", ").next()
+        == local_time(now, TimeText::Medium).split(", ").next();
+    let short = local_time(at, if same_day { TimeText::Clock } else { TimeText::Day });
+    (short, local_time(at, TimeText::Medium))
+}
+#[cfg(target_os = "macos")]
 fn when(at: f64) -> (String, String) {
     use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle, NSString};
     let date = NSDate::dateWithTimeIntervalSince1970(at / 1000.);

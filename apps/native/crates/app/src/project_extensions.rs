@@ -282,6 +282,31 @@ fn origin(directory: &Path, project: &str) -> std::io::Result<()> {
     fs::write(directory.join(ORIGIN), marker)
 }
 
+/// Windows has no folder swap: the installed folder steps aside, the new one
+/// takes its name, and the old one takes the incoming name (as the swap
+/// leaves it). A reader in that moment finds no install and retries.
+#[cfg(windows)]
+fn rename_install(source: &Path, destination: &Path, replace: bool) -> std::io::Result<()> {
+    if !replace {
+        // A plain rename refuses an existing destination folder.
+        return fs::rename(source, destination);
+    }
+    let aside = destination.with_file_name(format!(
+        ".{}-{}",
+        destination
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        std::process::id()
+    ));
+    fs::rename(destination, &aside)?;
+    if let Err(error) = fs::rename(source, destination) {
+        let _ = fs::rename(&aside, destination);
+        return Err(error);
+    }
+    fs::rename(&aside, source)
+}
+#[cfg(target_os = "macos")]
 fn rename_install(source: &Path, destination: &Path, replace: bool) -> std::io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let source = CString::new(source.as_os_str().as_bytes())?;

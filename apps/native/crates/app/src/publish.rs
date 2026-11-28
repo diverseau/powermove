@@ -15,7 +15,9 @@ use pm_services::surfaces::{
     publishing::{Draft, Finding, Plan, SandboxState},
 };
 use serde_json::{Value, json};
-use std::{ffi::CString, fs::File, io::Read, os::fd::AsRawFd, path::Path};
+#[cfg(unix)]
+use std::{ffi::CString, os::fd::AsRawFd};
+use std::{fs::File, io::Read, path::Path};
 
 /// What a publish needs after `prepare`, held on the worker side.
 pub struct Prepared {
@@ -67,9 +69,11 @@ fn size_text(bytes: usize) -> String {
 }
 
 const UNREADABLE: &str = "Powermove couldn’t read this extension’s folder.";
+#[cfg(unix)]
 fn name(text: &str) -> std::io::Result<CString> {
     CString::new(text).map_err(|_| std::io::ErrorKind::InvalidInput.into())
 }
+#[cfg(unix)]
 /// `name` in the directory `dir`, never through a link.
 fn open_at(dir: &File, name: &CString, flags: i32) -> std::io::Result<File> {
     use std::os::fd::FromRawFd;
@@ -87,6 +91,7 @@ fn open_at(dir: &File, name: &CString, flags: i32) -> std::io::Result<File> {
     }
     Ok(unsafe { File::from_raw_fd(fd) })
 }
+#[cfg(unix)]
 /// `<profile>/extensions/<id>`, held open. A link in its place is refused.
 fn open_folder(profile: &Path, id: &str) -> Result<File, String> {
     let extensions = File::open(profile.join("extensions")).map_err(|_| UNREADABLE)?;
@@ -107,6 +112,7 @@ fn open_folder(profile: &Path, id: &str) -> Result<File, String> {
         Err(_) => Err(UNREADABLE.into()),
     }
 }
+#[cfg(unix)]
 /// An entry's type without following it, when the directory didn't say.
 fn kind_at(dir: &File, entry: &CString) -> u8 {
     // SAFETY: `stat` is plain data filled by the call.
@@ -126,6 +132,7 @@ fn kind_at(dir: &File, entry: &CString) -> u8 {
         _ => libc::DT_LNK,
     }
 }
+#[cfg(unix)]
 /// The names in an open directory.
 fn names(dir: &File) -> std::io::Result<Vec<(String, u8)>> {
     // SAFETY: fdopendir owns the duplicate and closedir releases it.
@@ -153,6 +160,7 @@ fn names(dir: &File) -> std::io::Result<Vec<(String, u8)>> {
     unsafe { libc::closedir(stream) };
     Ok(out)
 }
+#[cfg(unix)]
 /// Every regular file under the held folder (links, dot names and
 /// `node_modules` are skipped; nothing is reached through a link).
 fn read_folder(root: &File) -> Result<Vec<Input>, String> {
@@ -279,13 +287,7 @@ pub fn prepare(
     let root = open_folder(profile, id)?;
     let inputs = read_folder(&root)?;
     // The Store's install marker is a dot file, so it isn't among the inputs.
-    if open_at(
-        &root,
-        &name(pm_compat_runner::store_host::STORE_MARKER).map_err(|_| UNREADABLE)?,
-        libc::O_RDONLY,
-    )
-    .is_ok()
-    {
+    if has_store_marker(&root)? {
         return Err("Only extensions made on this Mac can be published.".into());
     }
     let me = http
@@ -538,6 +540,90 @@ pub fn upload(
         frozen.coordinate, frozen.version
     ))
 }
+/// The Store's install marker in the held folder.
+#[cfg(unix)]
+fn has_store_marker(root: &File) -> Result<bool, String> {
+    Ok(open_at(
+        root,
+        &name(pm_compat_runner::store_host::STORE_MARKER).map_err(|_| UNREADABLE)?,
+        libc::O_RDONLY,
+    )
+    .is_ok())
+}
+#[cfg(windows)]
+fn has_store_marker(root: &File) -> Result<bool, String> {
+    let marker = std::ffi::OsStr::new(pm_compat_runner::store_host::STORE_MARKER);
+    Ok(pm_os::beneath::open_beneath(root, marker, false, false).is_ok())
+}
+/// `<profile>/extensions/<id>`, held open. A link in its place is refused.
+#[cfg(windows)]
+fn open_folder(profile: &Path, id: &str) -> Result<File, String> {
+    let extensions = pm_os::beneath::open_dir(&profile.join("extensions")).map_err(|_| UNREADABLE)?;
+    match pm_os::beneath::open_beneath(&extensions, std::ffi::OsStr::new(id), true, false) {
+        Ok(folder) => Ok(folder),
+        // Only for the sentence: the open above already refused it.
+        Err(_)
+            if std::fs::symlink_metadata(profile.join("extensions").join(id))
+                .is_ok_and(|m| m.file_type().is_symlink()) =>
+        {
+            Err("This extension’s folder is a link. Only a real folder can be published.".into())
+        }
+        Err(_) => Err(UNREADABLE.into()),
+    }
+}
+/// Every regular file under the held folder (links, dot names and
+/// `node_modules` are skipped; nothing is reached through a link).
+#[cfg(windows)]
+fn read_folder(root: &File) -> Result<Vec<Input>, String> {
+    use pm_os::beneath::{entries, open_beneath};
+    fn walk(dir: &File, prefix: &str, out: &mut Vec<Input>) -> std::io::Result<()> {
+        for entry in entries(dir)? {
+            if entry.name.starts_with('.') || entry.name == "node_modules" {
+                continue;
+            }
+            let path = format!("{prefix}{}", entry.name);
+            let name = std::ffi::OsStr::new(&entry.name);
+            if entry.directory {
+                walk(&open_beneath(dir, name, true, false)?, &format!("{path}/"), out)?;
+            } else if entry.file {
+                // Opened without following a link: a file swapped for a link
+                // or a folder fails.
+                let mut file = open_beneath(dir, name, false, false)?;
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                out.push(Input { path, bytes });
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(root, "", &mut out).map_err(|_| UNREADABLE.to_owned())?;
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+/// manifest.json in the held folder becomes `after` when it still reads
+/// `before`. Windows writes by the folder's current path (its handle keeps
+/// it from being removed meanwhile), through a temporary file renamed over it.
+#[cfg(windows)]
+fn write_back_manifest(root: &File, before: &[u8], after: &[u8]) {
+    let current = pm_os::beneath::open_beneath(root, std::ffi::OsStr::new("manifest.json"), false, false)
+        .and_then(|mut f| {
+            let mut bytes = Vec::new();
+            f.read_to_end(&mut bytes).map(|_| bytes)
+        });
+    if current.ok().as_deref() != Some(before) {
+        return;
+    }
+    let Some(folder) = pm_os::fs::handle_path(root) else {
+        return;
+    };
+    let temporary = folder.join(".manifest.json.publish");
+    let _ = std::fs::remove_file(&temporary);
+    if std::fs::write(&temporary, after).is_ok() {
+        let _ = std::fs::rename(&temporary, folder.join("manifest.json"));
+    }
+}
+#[cfg(unix)]
 /// manifest.json in the held folder becomes `after` when it still reads
 /// `before`, through a temporary file renamed in that same folder.
 fn write_back_manifest(root: &File, before: &[u8], after: &[u8]) {

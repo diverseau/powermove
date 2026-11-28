@@ -5,7 +5,7 @@ use crate::session::Controller;
 use gpui::{prelude::*, *};
 use objc2::MainThreadMarker;
 use pm_compat_host::{
-    DomPanelHost, Error as PageError, HostEvent, MacDomHost, PanelSlot, PanelSpec, Rect,
+    DomPanelHost, Error as PageError, HostEvent, DomHost, PanelSlot, PanelSpec, Rect,
     Result as PageResult, StoreDataStores, SyncHandler, Trust,
 };
 use pm_compat_runner::{
@@ -176,7 +176,7 @@ impl SyncHandler for PageEvents {
 }
 
 struct Page {
-    host: Rc<RefCell<MacDomHost>>,
+    host: Rc<RefCell<DomHost>>,
     events: Rc<PageEvents>,
     panel_expiry: Option<std::time::Instant>,
     panel_expiry_task: Option<gpui::Task<()>>,
@@ -251,7 +251,7 @@ pub struct Extensions {
     /// One WebKit document per trust domain: the trusted realm's under the empty
     /// key, then each Store extension's own. Never shared.
     pages: BTreeMap<String, Page>,
-    views: Rc<RefCell<BTreeMap<String, Rc<RefCell<MacDomHost>>>>>,
+    views: Rc<RefCell<BTreeMap<String, Rc<RefCell<DomHost>>>>>,
     panel_snapshots: pm_compat_host::PanelSnapshotCache,
     data_stores: StoreDataStores,
     /// Panels drawn by a Store helper, with its id and run.
@@ -516,7 +516,7 @@ impl Extensions {
         self.known_panels.contains(id)
     }
     /// The WebKit page an extension panel draws in, when it is open there.
-    pub(crate) fn page_of(&self, id: &str) -> Option<Rc<RefCell<MacDomHost>>> {
+    pub(crate) fn page_of(&self, id: &str) -> Option<Rc<RefCell<DomHost>>> {
         if !self.open_panels.contains(id) {
             return None;
         }
@@ -2956,14 +2956,14 @@ impl Controller {
         );
         let page_span = crate::diag::span("extensions.page");
         let created = match &session {
-            Some(session) => MacDomHost::new_store_remote_dom(
+            Some(session) => DomHost::new_store_remote_dom(
                 mtm,
                 session,
                 events.clone(),
                 &mut self.extensions.data_stores,
                 &bundle,
             ),
-            None if key.is_empty() || key.starts_with(EXPORT_PAGE) => MacDomHost::new_remote_dom(
+            None if key.is_empty() || key.starts_with(EXPORT_PAGE) => DomHost::new_remote_dom(
                 mtm,
                 Trust::Trusted,
                 events.clone(),

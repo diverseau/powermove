@@ -1,9 +1,7 @@
 //! Retention for app-owned storage. Display measurements can count other files
 //! in the same folder, but removal is restricted to the producer's formats.
 use std::{
-    fs::{self, Metadata},
-    io,
-    os::unix::fs::MetadataExt,
+    fs, io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -29,13 +27,13 @@ pub(super) fn children(root: &Path) -> impl Iterator<Item = fs::DirEntry> {
 
 pub(super) struct File {
     pub(super) path: PathBuf,
-    original: Metadata,
+    original: pm_os::fs::Stat,
     pub(super) modified: SystemTime,
 }
 
 impl File {
     pub(super) fn read(path: PathBuf) -> Option<Self> {
-        let original = fs::symlink_metadata(&path).ok()?;
+        let original = pm_os::fs::lstat(&path).ok()?;
         if !original.is_file() {
             return None;
         }
@@ -60,7 +58,7 @@ impl File {
     }
 
     pub(super) fn remove(&self) -> io::Result<Option<u64>> {
-        let now = fs::symlink_metadata(&self.path)?;
+        let now = pm_os::fs::lstat(&self.path)?;
         if !now.is_file()
             || now.dev() != self.original.dev()
             || now.ino() != self.original.ino()

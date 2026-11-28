@@ -8,6 +8,13 @@ pub fn project_directory(home: &Path, last: Option<&Path>) -> PathBuf {
     last.map(Path::to_path_buf)
         .unwrap_or_else(|| home.join("Movies/Powermove"))
 }
+#[cfg(windows)]
+fn writable_directory(path: &Path) -> bool {
+    // Windows has no access(2): a folder whose attributes do not say read-only
+    // takes new files unless its ACL refuses, which a save then reports.
+    std::fs::metadata(path).is_ok_and(|m| m.is_dir() && !m.permissions().readonly())
+}
+#[cfg(unix)]
 fn writable_directory(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 

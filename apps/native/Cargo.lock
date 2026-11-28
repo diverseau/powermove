@@ -5755,6 +5755,7 @@ dependencies = [
  "gpui_ce_apple",
  "gpui_ce_macos",
  "gpui_ce_parley",
+ "gpui_ce_windows",
  "image",
  "libc",
  "metal",
@@ -5785,6 +5786,7 @@ dependencies = [
  "pm-media",
  "pm-model",
  "pm-native-migrate",
+ "pm-os",
  "pm-panel-agentpanel",
  "pm-panel-inspector",
  "pm-panel-media",
@@ -5815,6 +5817,8 @@ dependencies = [
  "tar",
  "tempfile",
  "url",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,5 +1,7 @@
 //! AppKit sheets are asynchronous. No modal run loop or UI-thread file IO.
-use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+pub use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly};
+pub use objc2_app_kit::NSWindow;
 use objc2_app_kit::*;
 use objc2_foundation::{NSData, NSString};
 use std::path::PathBuf;
@@ -336,6 +338,12 @@ fn text_clipboard_on(name: Option<String>) -> pm_compat_runner::TextClipboard {
                 .unwrap_or_default()),
         }
     })
+}
+/// Puts `text` on the general pasteboard (Copy Setup, Copy Report).
+pub fn copy_text(text: &str) {
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
 }
 /// What Paste finds for the importer on the pasteboard.
 #[derive(Debug, PartialEq)]

@@ -111,6 +111,7 @@ mod parity_tests;
 mod perf_gate;
 mod perf_panel;
 mod document_paths;
+#[cfg_attr(windows, path = "windows/platform.rs")]
 mod platform;
 mod popover_drag;
 mod play_range;
@@ -431,6 +432,8 @@ fn main() -> Result<()> {
         || args.iter().any(|a| a == "--powermove-mcp" || a == "--listen")
         || args.first().is_some_and(|a| a == "--studio3d-estimate-probe");
     if !headless {
+        #[cfg(windows)]
+        recent_work::wait_for_predecessor();
         platform::route_sigterm();
     }
     if args.first().is_some_and(|a| a == "--studio3d-estimate-probe") {

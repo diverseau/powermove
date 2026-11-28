@@ -251,6 +251,8 @@ pub struct Stat {
     meta: std::fs::Metadata,
     dev: u64,
     ino: u64,
+    nlink: u64,
+    blocks: u64,
 }
 
 impl Stat {
@@ -259,6 +261,14 @@ impl Stat {
     }
     pub fn ino(&self) -> u64 {
         self.ino
+    }
+    /// How many names the file has (hard links).
+    pub fn nlink(&self) -> u64 {
+        self.nlink
+    }
+    /// The space the file takes on disk, in 512-byte blocks.
+    pub fn blocks(&self) -> u64 {
+        self.blocks
     }
 }
 
@@ -272,23 +282,107 @@ impl std::ops::Deref for Stat {
 /// [`Stat`] of what `path` names, the link itself rather than its target
 /// (`lstat`).
 pub fn lstat(path: &Path) -> io::Result<Stat> {
-    let meta = std::fs::symlink_metadata(path)?;
-    let (dev, ino) = identity_of(path, false)?;
-    Ok(Stat { meta, dev, ino })
+    stat_of(path, false)
 }
 
 /// [`Stat`] of the file `path` leads to (`stat`).
 pub fn stat(path: &Path) -> io::Result<Stat> {
-    let meta = std::fs::metadata(path)?;
-    let (dev, ino) = identity_of(path, true)?;
-    Ok(Stat { meta, dev, ino })
+    stat_of(path, true)
+}
+
+fn stat_of(path: &Path, follow: bool) -> io::Result<Stat> {
+    #[cfg(unix)]
+    {
+        let meta = if follow {
+            std::fs::metadata(path)?
+        } else {
+            std::fs::symlink_metadata(path)?
+        };
+        Ok(unix_stat(meta))
+    }
+    #[cfg(windows)]
+    {
+        let meta = if follow {
+            std::fs::metadata(path)?
+        } else {
+            std::fs::symlink_metadata(path)?
+        };
+        let file = open_attributes(path, follow)?;
+        windows_stat(meta, &file)
+    }
+}
+
+#[cfg(unix)]
+fn unix_stat(meta: std::fs::Metadata) -> Stat {
+    use std::os::unix::fs::MetadataExt;
+    Stat {
+        dev: meta.dev(),
+        ino: meta.ino(),
+        nlink: meta.nlink(),
+        blocks: meta.blocks(),
+        meta,
+    }
+}
+
+#[cfg(windows)]
+fn open_attributes(path: &Path, follow: bool) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+    };
+    let flags = if follow {
+        FILE_FLAG_BACKUP_SEMANTICS
+    } else {
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+    };
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(flags)
+        .open(path)
+}
+
+/// The volume, file index and link count of an open file, and the space it
+/// takes on disk (its allocation size, in 512-byte blocks as `st_blocks`).
+#[cfg(windows)]
+fn windows_stat(meta: std::fs::Metadata, file: &File) -> io::Result<Stat> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_STANDARD_INFO, FileStandardInfo,
+        GetFileInformationByHandle, GetFileInformationByHandleEx,
+    };
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let mut standard: FILE_STANDARD_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: a live handle and storage of the sizes given for the answers.
+    unsafe {
+        if GetFileInformationByHandle(file.as_raw_handle(), &mut info) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileStandardInfo,
+            &mut standard as *mut _ as *mut _,
+            size_of::<FILE_STANDARD_INFO>() as u32,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(Stat {
+        meta,
+        dev: u64::from(info.dwVolumeSerialNumber),
+        ino: u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
+        nlink: u64::from(info.nNumberOfLinks),
+        blocks: (standard.AllocationSize.max(0) as u64).div_ceil(512),
+    })
 }
 
 /// [`Stat`] of an open file (`fstat`).
 pub fn fstat(file: &File) -> io::Result<Stat> {
     let meta = file.metadata()?;
-    let (dev, ino) = file_identity(file)?;
-    Ok(Stat { meta, dev, ino })
+    #[cfg(unix)]
+    return Ok(unix_stat(meta));
+    #[cfg(windows)]
+    windows_stat(meta, file)
 }
 
 /// [`identity`] for an open file.
@@ -507,5 +601,47 @@ mod tests {
         std::fs::rename(&b, &a).unwrap();
         assert_ne!(first, identity(&a).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Where the open file or folder is now: its path follows renames and moves
+/// on its volume, as the handle does.
+pub fn handle_path(file: &File) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::ffi::OsStringExt;
+        let mut bytes = [0u8; 1024];
+        // SAFETY: F_GETPATH writes at most MAXPATHLEN bytes to this live buffer.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, bytes.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        let end = bytes.iter().position(|b| *b == 0)?;
+        Some(std::ffi::OsString::from_vec(bytes[..end].to_vec()).into())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::os::fd::AsRawFd;
+        std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
+        let mut name = vec![0u16; 1024];
+        // SAFETY: a live handle and a buffer of the length given.
+        let len = unsafe {
+            GetFinalPathNameByHandleW(file.as_raw_handle(), name.as_mut_ptr(), name.len() as u32, 0)
+        } as usize;
+        if len == 0 || len >= name.len() {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&name[..len]);
+        // `\?\C:\…` back to `C:\…`; a UNC share stays verbatim.
+        let path = path
+            .strip_prefix(r"\?\")
+            .filter(|p| !p.starts_with("UNC"))
+            .unwrap_or(&path);
+        Some(path.into())
     }
 }

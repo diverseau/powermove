@@ -9,8 +9,7 @@
 //! exchange, its save and the refresh never interleave.
 use crate::cloud_human::{self, HumanGate};
 use gpui::{App, AsyncApp, Global};
-use objc2::rc::Retained;
-use objc2_app_kit::NSWindow;
+use crate::platform::{NSWindow, Retained};
 use pm_agents::inference::{Billing, BillingAnswer};
 use pm_compat_runner::store_install;
 use pm_services::{
@@ -56,7 +55,6 @@ pub struct Keychain {
     items: Box<dyn Items>,
 }
 impl Keychain {
-    #[cfg(target_os = "macos")]
     pub fn for_app(profile: &Path) -> Self {
         // The Sandbox and other ad-hoc signed builds (`profile-session`): every
         // rebuild is a new app to a Keychain item's access list, so macOS asks
@@ -81,14 +79,13 @@ impl Keychain {
         keychain
     }
     /// `<bundle id> <name>` / `account`.
-    #[cfg(target_os = "macos")]
     pub fn named(name: &str, account: &str) -> Self {
         let id = crate::platform::bundle_id().unwrap_or_else(|| "com.powermove.native.dev".into());
         Self::with_items(
             format!("{id} {name}"),
             account.into(),
             None,
-            Box::new(keychain::Mac),
+            Box::new(keychain::System),
         )
     }
     pub fn with_items(
@@ -180,14 +177,14 @@ impl Items for ProfileItems {
     }
     fn write(&mut self, service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
         use std::io::Write as _;
-        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        use pm_os::fs::{DirBuilderExt as _, OpenOptionsExt as _};
         let failed = |e: std::io::Error| format!("Couldn’t save the session ({})", e.kind());
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&self.dir)
             .map_err(failed)?;
-        std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700))
+        pm_os::fs::set_mode(&self.dir, 0o700)
             .map_err(failed)?;
         let file = self.file(service, account);
         let temp = file.with_extension(format!("{}.tmp", std::process::id()));
@@ -339,8 +336,125 @@ pub(crate) mod keychain {
         }
         Ok(())
     }
-    pub struct Mac;
-    impl super::Items for Mac {
+    /// The login Keychain.
+    pub struct System;
+    impl super::Items for System {
+        fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+            read(service, account)
+        }
+        fn write(&mut self, service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
+            write(service, account, bytes)
+        }
+        fn delete(&mut self, service: &str, account: &str) -> Result<(), String> {
+            delete(service, account)
+        }
+    }
+}
+/// Generic credentials in the Windows Credential Manager, one per service
+/// and account, readable only by this user.
+#[cfg(windows)]
+pub(crate) mod keychain {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NOT_FOUND, FILETIME, GetLastError},
+        Security::Credentials::{
+            CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
+            CredReadW, CredWriteW,
+        },
+    };
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+    fn target(service: &str, account: &str) -> Vec<u16> {
+        wide(&format!("{service}/{account}"))
+    }
+    /// Development builds against the local fakes answer from their store
+    /// (`pm_agents::edge::keychain_mode`), as on macOS.
+    fn fake() -> Option<Box<dyn pm_agents::edge::Secrets>> {
+        use pm_agents::edge::{KeychainMode, RefusedKeychain, keychain_mode};
+        let vars = std::env::vars().filter(|(k, _)| k.starts_with("PM_")).collect();
+        match keychain_mode(&vars) {
+            KeychainMode::Real => None,
+            KeychainMode::Fake(store) => Some(Box::new(store)),
+            KeychainMode::Refused(why) => Some(Box::new(RefusedKeychain(why))),
+        }
+    }
+    pub fn read(service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
+        use pm_agents::edge::Secrets as _;
+        if let Some(fake) = fake() {
+            return fake.read(service, account);
+        }
+        let name = target(service, account);
+        let mut found: *mut CREDENTIALW = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated name; the credential is freed after copying.
+        unsafe {
+            if CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) == 0 {
+                let error = GetLastError();
+                return if error == ERROR_NOT_FOUND {
+                    Ok(None)
+                } else {
+                    Err(format!("Credential read failed ({error})"))
+                };
+            }
+            let credential = &*found;
+            let bytes = if credential.CredentialBlobSize == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(
+                    credential.CredentialBlob,
+                    credential.CredentialBlobSize as usize,
+                )
+                .to_vec()
+            };
+            CredFree(found as *const _);
+            Ok(Some(bytes))
+        }
+    }
+    pub fn delete(service: &str, account: &str) -> Result<(), String> {
+        use pm_agents::edge::Secrets as _;
+        if let Some(fake) = fake() {
+            return fake.delete(service, account);
+        }
+        let name = target(service, account);
+        // SAFETY: a NUL-terminated name.
+        unsafe {
+            if CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0) == 0 {
+                let error = GetLastError();
+                if error != ERROR_NOT_FOUND {
+                    return Err(format!("Credential delete failed ({error})"));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn write(service: &str, account: &str, bytes: &[u8]) -> Result<(), String> {
+        use pm_agents::edge::Secrets as _;
+        if let Some(fake) = fake() {
+            return fake.write(service, account, bytes);
+        }
+        let (name, user) = (target(service, account), wide(account));
+        let credential = CREDENTIALW {
+            Flags: 0,
+            Type: CRED_TYPE_GENERIC,
+            TargetName: name.as_ptr() as *mut u16,
+            Comment: std::ptr::null_mut(),
+            LastWritten: FILETIME::default(),
+            CredentialBlobSize: bytes.len() as u32,
+            CredentialBlob: bytes.as_ptr() as *mut u8,
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            AttributeCount: 0,
+            Attributes: std::ptr::null_mut(),
+            TargetAlias: std::ptr::null_mut(),
+            UserName: user.as_ptr() as *mut u16,
+        };
+        // SAFETY: every pointer in the credential outlives the call.
+        if unsafe { CredWriteW(&credential, 0) } == 0 {
+            return Err(format!("Credential write failed ({})", unsafe { GetLastError() }));
+        }
+        Ok(())
+    }
+    /// The user's Credential Manager.
+    pub struct System;
+    impl super::Items for System {
         fn read(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, String> {
             read(service, account)
         }
@@ -1824,6 +1938,30 @@ pub fn billing_returned(cx: &mut App) {
 /// The app became active: while Checkout or the Portal is open, or when
 /// the plan was read a while ago, it is read again.
 fn follow_activation(cx: &mut App) {
+    #[cfg(windows)]
+    let rx = pm_shell::app_activations();
+    #[cfg(target_os = "macos")]
+    let rx = activations();
+    cx.spawn(async move |cx| {
+        while rx.recv().await.is_ok() {
+            cx.update(|cx| {
+                let Some(cloud) = cx.try_global::<Cloud>() else {
+                    return;
+                };
+                let stale = cloud
+                    .billing
+                    .read_at
+                    .is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(300));
+                if cloud.billing.waiting.is_some() || stale {
+                    refresh_billing(cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+#[cfg(target_os = "macos")]
+fn activations() -> async_channel::Receiver<()> {
     use objc2_app_kit::NSApplicationDidBecomeActiveNotification;
     let (tx, rx) = async_channel::unbounded::<()>();
     let block = block2::RcBlock::new(
@@ -1842,23 +1980,7 @@ fn follow_activation(cx: &mut App) {
             )
     };
     std::mem::forget(token);
-    cx.spawn(async move |cx| {
-        while rx.recv().await.is_ok() {
-            cx.update(|cx| {
-                let Some(cloud) = cx.try_global::<Cloud>() else {
-                    return;
-                };
-                let stale = cloud
-                    .billing
-                    .read_at
-                    .is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(300));
-                if cloud.billing.waiting.is_some() || stale {
-                    refresh_billing(cx);
-                }
-            });
-        }
-    })
-    .detach();
+    rx
 }
 
 /// Settings › Account › Sign Out, and Home's account menu. Signing out is
@@ -2018,7 +2140,7 @@ mod billing_tests {
 #[cfg(test)]
 mod profile_session_tests {
     use super::{Items as _, Keychain, ProfileItems, Vault as _};
-    use std::os::unix::fs::PermissionsExt as _;
+    use pm_os::fs::PermissionsExt as _;
 
     /// The profile store keeps the session owner-only, reads back what it
     /// wrote, replaces it whole, and signing out leaves nothing behind.

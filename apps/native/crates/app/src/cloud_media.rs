@@ -32,12 +32,29 @@ struct Platform;
 const SF_DATALESS: u32 = 0x4000_0000;
 /// The file `path` resolves to (through any symlinks) and its `st_flags`:
 /// a link to a placeholder is a placeholder, whatever the link's own flags.
+#[cfg(target_os = "macos")]
 fn target_flags(path: &Path) -> Option<(PathBuf, u32)> {
     use std::os::macos::fs::MetadataExt;
     let meta = std::fs::metadata(path).ok()?;
     meta.is_file().then(|| {
         let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         (resolved, meta.st_flags())
+    })
+}
+/// Windows: a placeholder of the Cloud Files API (OneDrive and other sync
+/// providers) is marked to recall its data on access; it reads as dataless.
+#[cfg(windows)]
+fn target_flags(path: &Path) -> Option<(PathBuf, u32)> {
+    use std::os::windows::fs::MetadataExt;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    const RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const OFFLINE: u32 = 0x0000_1000;
+    let meta = std::fs::metadata(path).ok()?;
+    meta.is_file().then(|| {
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        let placeholder =
+            meta.file_attributes() & (RECALL_ON_DATA_ACCESS | RECALL_ON_OPEN | OFFLINE) != 0;
+        (resolved, if placeholder { SF_DATALESS } else { 0 })
     })
 }
 impl CloudFiles for Platform {
@@ -49,6 +66,8 @@ impl CloudFiles for Platform {
                 .contains("/Library/Mobile Documents/")
             {
                 "iCloud".into()
+            } else if resolved.to_string_lossy().contains("OneDrive") {
+                "OneDrive".into()
             } else {
                 "Cloud".into()
             }

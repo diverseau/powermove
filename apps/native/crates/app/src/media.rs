@@ -162,8 +162,7 @@ fn resolve(item: &MediaEntry, asset: Option<&pm_model::Node>, objects: &Path) ->
     {
         // Recency for eviction; a failure only makes it evicted sooner. A link
         // shares its inode with an immutable original, which stays untouched.
-        use std::os::unix::fs::MetadataExt;
-        if found.nlink() == 1
+        if pm_os::fs::stat(&object).is_ok_and(|s| s.nlink() == 1)
             && let Ok(file) = fs::File::options().append(true).open(&object)
         {
             let _ = file.set_modified(std::time::SystemTime::now());
@@ -496,14 +495,13 @@ mod tests {
         assert!(first.failed.is_empty());
         let held = objects(&cache);
         assert_eq!(held.len(), 1, "identical bytes share one object");
-        use std::os::unix::fs::MetadataExt;
-        let identity = fs::metadata(&held[0]).unwrap().ino();
+        let identity = pm_os::fs::identity(&held[0]).unwrap();
         for _ in 0..20 {
             let again = for_session(&snapshot(), &media, None, &cache).unwrap();
             assert_eq!(again.catalog.originals, first.catalog.originals);
         }
         assert_eq!(objects(&cache), held, "no open adds a copy");
-        assert_eq!(fs::metadata(&held[0]).unwrap().ino(), identity);
+        assert_eq!(pm_os::fs::identity(&held[0]).unwrap(), identity);
     }
 
     #[test]
@@ -592,12 +590,11 @@ mod tests {
             },
         });
         let resolved = for_session(&snapshot(), &media, None, &cache).unwrap();
-        use std::os::unix::fs::MetadataExt;
         let object = &resolved.catalog.originals["a"];
         assert_eq!(object.extension().unwrap(), "png");
         assert_eq!(
-            fs::metadata(object).unwrap().ino(),
-            fs::metadata(&retained).unwrap().ino()
+            pm_os::fs::identity(object).unwrap(),
+            pm_os::fs::identity(&retained).unwrap()
         );
     }
 

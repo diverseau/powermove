@@ -103,6 +103,19 @@ fn force(failure: &str) {
     }
 }
 
+#[cfg(windows)]
+fn follow_activity() {
+    let activity = pm_shell::app_activity();
+    std::thread::Builder::new()
+        .name("pm-telemetry-activity".into())
+        .spawn(move || {
+            while let Ok(active) = activity.recv_blocking() {
+                pm_telemetry::set_active(active);
+            }
+        })
+        .ok();
+}
+#[cfg(target_os = "macos")]
 fn follow_activity() {
     use objc2_app_kit::{
         NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,

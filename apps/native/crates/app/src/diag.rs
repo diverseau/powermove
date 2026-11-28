@@ -162,7 +162,19 @@ impl Drop for Span {
 /// person's click reads `mouse`; anything else, e.g. another app quitting
 /// and the system choosing this one, reads its event type or `none`), so an
 /// unattended run can tell a focus steal from a person.
-fn report_activation() {
+#[cfg(windows)]
+fn report_activation(cx: &mut gpui::App) {
+    // Windows says nothing of the input that brought a window forward.
+    let rx = pm_shell::app_activations();
+    cx.spawn(async move |_| {
+        while rx.recv().await.is_ok() {
+            line(serde_json::json!({"app": "became_active", "event": "none"}));
+        }
+    })
+    .detach();
+}
+#[cfg(target_os = "macos")]
+fn report_activation(_: &mut gpui::App) {
     use objc2_app_kit::{NSApplication, NSApplicationDidBecomeActiveNotification, NSEventType};
     let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_foundation::NSNotification>| {
         let event = objc2::MainThreadMarker::new()
@@ -205,7 +217,7 @@ pub fn install_probe(cx: &mut gpui::App) {
     }
     let timer = cx.background_executor().clone();
     stall_sampler::start();
-    report_activation();
+    report_activation(cx);
     cx.spawn(async move |_| {
         let mut worst = 0f64;
         let mut reported = Instant::now();

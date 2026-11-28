@@ -1273,7 +1273,7 @@ fn web_panel<T>(
     panel: &str,
     cx: &mut AsyncApp,
     ask: impl FnOnce(
-        &pm_compat_host::MacDomHost,
+        &pm_compat_host::DomHost,
         pm_compat_host::Rect,
     ) -> pm_compat_host::Result<pm_compat_host::CaptureTicket<T>>,
 ) -> Result<Option<pm_compat_host::CaptureTicket<T>>> {

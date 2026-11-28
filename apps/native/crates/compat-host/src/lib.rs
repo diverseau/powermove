@@ -14,7 +14,15 @@ pub use transport::*;
 mod mac;
 #[cfg(target_os = "macos")]
 pub use mac::{
-    MacDomHost, PanelSnapshotCache, SheetCall, SheetGate, StoreDataStores, set_sheet_gate,
+    MacDomHost, MacDomHost as DomHost, PanelSnapshotCache, SheetCall, SheetGate, StoreDataStores,
+    set_sheet_gate,
+};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{
+    PanelSnapshotCache, SheetCall, SheetGate, StoreDataStores, UNAVAILABLE, WARM_PANEL_LIMIT,
+    WebDomHost as DomHost, set_sheet_gate,
 };
 #[cfg(target_os = "macos")]
 mod panel_cache;

@@ -81,7 +81,25 @@ pub fn relaunch_if_requested() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
+    // Windows: the new process waits for this one itself
+    // ([`wait_for_predecessor`]), detached from this one's console.
+    #[cfg(windows)]
+    let spawned = {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .env(PREDECESSOR, std::process::id().to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+            .spawn()
+    };
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
+    #[cfg(unix)]
     let spawned = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(r#"while /bin/kill -0 "$0" 2>/dev/null; do /bin/sleep 0.2; done; exec "$@""#)
@@ -95,6 +113,30 @@ pub fn relaunch_if_requested() {
         .spawn();
     if let Err(error) = spawned {
         eprintln!("Powermove couldn’t open again after quitting: {error}");
+    }
+}
+/// The process a relaunch waits for (Windows), by id.
+#[cfg(windows)]
+const PREDECESSOR: &str = "PM_RELAUNCH_AFTER";
+/// Windows: first in `main`, a relaunched process waits until the one that
+/// relaunched it has ended (its profile lock and windows gone).
+#[cfg(windows)]
+pub fn wait_for_predecessor() {
+    let Some(pid) = std::env::var(PREDECESSOR).ok().and_then(|p| p.parse::<u32>().ok()) else {
+        return;
+    };
+    // SAFETY: a handle opened for waiting only, closed after.
+    unsafe {
+        std::env::remove_var(PREDECESSOR);
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        };
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if !handle.is_null() {
+            WaitForSingleObject(handle, 30_000);
+            CloseHandle(handle);
+        }
     }
 }
 /// The quit stopped (a Save question answered Cancel): no restart, and the

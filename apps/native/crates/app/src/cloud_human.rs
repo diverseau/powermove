@@ -118,7 +118,7 @@ impl Clearances {
         let temp = file.with_extension(format!("{}.tmp", std::process::id()));
         let written = {
             use std::io::Write as _;
-            use std::os::unix::fs::OpenOptionsExt as _;
+            use pm_os::fs::OpenOptionsExt as _;
             std::fs::OpenOptions::new()
                 .write(true)
                 .create(true)

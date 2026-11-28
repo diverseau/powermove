@@ -250,7 +250,15 @@ pub fn receive(urls: Vec<String>, cx: &mut App) {
     drain(cx);
 }
 
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, windows))]
+fn review_hit(_: &str) -> String {
+    "hit testing native views is a macOS review".into()
+}
+#[cfg(all(debug_assertions, windows))]
+fn review_drag_types() -> String {
+    "drag types are a macOS review".into()
+}
+#[cfg(all(debug_assertions, target_os = "macos"))]
 fn review_hit(at: &str) -> String {
     use objc2_app_kit::NSApplication;
     let Some((x, y)) = at
@@ -287,7 +295,7 @@ fn review_hit(at: &str) -> String {
     out
 }
 
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, target_os = "macos"))]
 fn review_drag_types() -> String {
     use objc2_app_kit::{NSApplication, NSView};
     fn walk(view: &NSView, depth: usize, out: &mut String) {

@@ -12,7 +12,6 @@ use maintenance::CATEGORIES;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -179,7 +178,7 @@ fn content_named(name: &str) -> bool {
 }
 /// Space a file or folder takes on disk. Links are counted, never followed.
 pub(crate) fn used(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else {
+    let Ok(meta) = pm_os::fs::lstat(path) else {
         return 0;
     };
     let own = meta.blocks() * 512;
