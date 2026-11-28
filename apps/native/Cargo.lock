@@ -5303,6 +5303,7 @@ dependencies = [
  "pm-kernel",
  "pm-media",
  "pm-model",
+ "pm-os",
  "pm-panel-agentpanel",
  "pm-panel-inspector",
  "pm-panel-media",
@@ -5401,6 +5402,7 @@ dependencies = [
  "tar",
  "tempfile",
  "url",
+ "windows 0.62.2",
 ]
 
 [[package]]

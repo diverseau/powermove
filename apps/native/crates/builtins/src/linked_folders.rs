@@ -36,6 +36,19 @@ pub struct Stat {
     pub len: u64,
 }
 
+/// Windows keeps a file's index out of `Metadata`, and opening every entry
+/// for it would cost the walk: creation and last-write times stand in, so a
+/// replaced or rewritten entry still reads as changed.
+#[cfg(windows)]
+fn stat(metadata: &std::fs::Metadata) -> Stat {
+    use std::os::windows::fs::MetadataExt;
+    Stat {
+        dev: metadata.creation_time(),
+        ino: metadata.last_write_time(),
+        len: metadata.len(),
+    }
+}
+#[cfg(unix)]
 fn stat(metadata: &std::fs::Metadata) -> Stat {
     use std::os::unix::fs::MetadataExt;
     Stat {

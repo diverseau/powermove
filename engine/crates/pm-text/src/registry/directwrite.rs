@@ -129,6 +129,47 @@ fn file_of(face: &IDWriteFontFace) -> Option<(PathBuf, u32)> {
     }
 }
 
+/// What an installed family offers for variation (`inspectFont`): `None` when
+/// no installed face has that family, else the axes of its first variable
+/// face (empty for a static family).
+pub fn installed_family_axes(family: &str) -> Option<Vec<crate::font::Axis>> {
+    let key = family.trim().trim_matches(|c| c == '"' || c == '\'');
+    if key.is_empty() {
+        return None;
+    }
+    let name: Vec<u16> = wide(key);
+    // SAFETY: factory creation, a NUL-terminated name and out-pointers to locals.
+    let fonts = unsafe {
+        let factory: IDWriteFactory2 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let mut collection = None;
+        factory.GetSystemFontCollection(&mut collection, false).ok()?;
+        let collection = collection?;
+        let mut index = 0u32;
+        let mut exists = BOOL(0);
+        collection
+            .FindFamilyName(PCWSTR(name.as_ptr()), &mut index, &mut exists)
+            .ok()?;
+        if !exists.as_bool() {
+            return None;
+        }
+        DirectWriteRegistry::family_fonts(&collection.GetFontFamily(index).ok()?)
+    };
+    for font in fonts {
+        let Some((path, index)) = unsafe { font.CreateFontFace() }.ok().and_then(|f| file_of(&f))
+        else {
+            continue;
+        };
+        let Ok(data) = std::fs::read(&path) else {
+            continue;
+        };
+        let axes = crate::font::axes(data.as_slice(), index);
+        if !axes.is_empty() {
+            return Some(axes);
+        }
+    }
+    Some(vec![])
+}
+
 /// The face's variation coordinates (named instances of variable fonts),
 /// as `(tag, value)` with big-endian tags, sorted by tag.
 fn coords_of(face: &IDWriteFontFace) -> Vec<(u32, f32)> {

@@ -112,6 +112,9 @@ impl orchestration::Host for Disk<'_> {
         }
     }
     fn save(&mut self, path: &Path, expected: Option<&Value>, archive: &Value) -> io::Result<()> {
+        #[cfg(windows)]
+        use pm_os::fs::{DirBuilderExt, OpenOptionsExt};
+        #[cfg(unix)]
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         if self.load(path)?.as_ref() != expected {
             return Err(io::Error::other(

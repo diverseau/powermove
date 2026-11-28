@@ -379,6 +379,391 @@ mod system {
     }
 }
 
+/// WinHTTP, the system stack, run synchronously on the request's own thread.
+/// Redirects, cookies and authentication are off in WinHTTP and redirects are
+/// followed here, so every hop passes `admit` before it is contacted.
+#[cfg(windows)]
+mod system {
+    use super::*;
+    use std::ffi::c_void;
+    use windows::{
+        Win32::Networking::WinHttp::{
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
+            WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_DISABLE_AUTHENTICATION, WINHTTP_DISABLE_COOKIES,
+            WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS,
+            WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_DISABLE_FEATURE,
+            WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
+            WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+            WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+            WinHttpSetOption, WinHttpSetTimeouts,
+        },
+        core::{HSTRING, PCWSTR},
+    };
+    /// gzip | deflate, as NSURLSession decodes them.
+    const DECOMPRESS_ALL: u32 = 3;
+
+    /// The request handle in flight, closed by whichever side lets it go
+    /// first: closing it from `cancel` aborts a blocked WinHTTP call.
+    #[derive(Default)]
+    struct Live {
+        cancelled: bool,
+        request: Option<usize>,
+    }
+    pub struct Task(Arc<Mutex<Live>>);
+    impl Task {
+        pub fn cancel(&self) {
+            let mut live = self.0.lock().unwrap();
+            live.cancelled = true;
+            if let Some(request) = live.request.take() {
+                // SAFETY: taken from `live`, so the worker no longer closes it.
+                unsafe {
+                    let _ = WinHttpCloseHandle(request as *mut c_void);
+                }
+            }
+        }
+    }
+
+    struct Handle(*mut c_void);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: a handle this module opened and still owns.
+                unsafe {
+                    let _ = WinHttpCloseHandle(self.0);
+                }
+            }
+        }
+    }
+    fn host_error() -> Error {
+        Error::Host(std::io::Error::last_os_error().to_string())
+    }
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// One session per request: nowhere to keep cookies, cached bodies or
+    /// credentials. The task runs on its own thread until it settles `result`.
+    pub fn start(
+        input: &FetchRequest,
+        reach: Reach,
+        result: Slot,
+        chunks: Option<std::sync::mpsc::Sender<Streamed>>,
+    ) -> Result<Task> {
+        Url::parse(&input.url).map_err(|_| Error::Invalid("request URL"))?;
+        let live = Arc::new(Mutex::new(Live::default()));
+        let task = Task(live.clone());
+        let input = FetchRequest {
+            url: input.url.clone(),
+            method: input.method.clone(),
+            headers: input.headers.clone(),
+            body: input.body.clone(),
+            max_response_bytes: input.max_response_bytes,
+            deadline: input.deadline,
+        };
+        std::thread::Builder::new()
+            .name("pm-compat-fetch".into())
+            .spawn(move || {
+                let outcome = run(input, reach, &live, chunks.as_ref());
+                let outcome = if live.lock().unwrap().cancelled {
+                    outcome.and(Err(Error::Host("cancelled".into())))
+                } else {
+                    outcome
+                };
+                *result.lock().unwrap() = Some(outcome);
+            })
+            .map_err(|e| Error::Host(e.to_string()))?;
+        Ok(task)
+    }
+
+    fn run(
+        mut input: FetchRequest,
+        reach: Reach,
+        live: &Mutex<Live>,
+        chunks: Option<&std::sync::mpsc::Sender<Streamed>>,
+    ) -> Result<FetchResponse> {
+        // SAFETY: plain WinHTTP calls over handles this function owns; the
+        // request handle is shared with `Task::cancel` only through `live`.
+        unsafe {
+            let session = Handle(WinHttpOpen(
+                &HSTRING::from("Powermove"),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ));
+            if session.0.is_null() {
+                return Err(host_error());
+            }
+            let limit = if reach == Reach::Media {
+                MEDIA_REDIRECTS
+            } else {
+                MAX_REDIRECTS
+            };
+            let mut redirects = 0;
+            loop {
+                let remaining = input
+                    .deadline
+                    .saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(Error::Host("Request timed out".into()));
+                }
+                let ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                WinHttpSetTimeouts(session.0, ms, ms, ms, ms).map_err(|_| host_error())?;
+
+                let url = Url::parse(&input.url).map_err(|_| Error::Invalid("request URL"))?;
+                let secure = match url.scheme() {
+                    "https" => true,
+                    "http" => false,
+                    _ => return Err(Error::Invalid("request URL")),
+                };
+                let host = url.host_str().ok_or(Error::Invalid("request URL"))?;
+                let host = host.trim_start_matches('[').trim_end_matches(']');
+                let port = url.port_or_known_default().unwrap_or(443);
+                let connect = Handle(WinHttpConnect(session.0, &HSTRING::from(host), port, 0));
+                if connect.0.is_null() {
+                    return Err(host_error());
+                }
+                let mut object = url.path().to_owned();
+                if let Some(query) = url.query() {
+                    object.push('?');
+                    object.push_str(query);
+                }
+                let request = WinHttpOpenRequest(
+                    connect.0,
+                    &HSTRING::from(input.method.as_str()),
+                    &HSTRING::from(object.as_str()),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    std::ptr::null(),
+                    if secure {
+                        WINHTTP_FLAG_SECURE
+                    } else {
+                        WINHTTP_OPEN_REQUEST_FLAGS(0)
+                    },
+                );
+                if request.is_null() {
+                    return Err(host_error());
+                }
+                {
+                    let mut shared = live.lock().unwrap();
+                    if shared.cancelled {
+                        let _ = WinHttpCloseHandle(request);
+                        return Err(Error::Host("cancelled".into()));
+                    }
+                    shared.request = Some(request as usize);
+                }
+                let step = exchange(request, &input, chunks);
+                // Let the handle go unless `cancel` already closed it.
+                if let Some(request) = live.lock().unwrap().request.take() {
+                    let _ = WinHttpCloseHandle(request as *mut c_void);
+                }
+                match step? {
+                    Step::Done(response) => return Ok(response),
+                    Step::Redirect(status, location) => {
+                        let next = url
+                            .join(&location)
+                            .map_err(|_| Error::Host("A redirect without a valid location".into()))?
+                            .to_string();
+                        redirects += 1;
+                        if redirects > limit {
+                            return Err(Error::Host("Too many redirects".into()));
+                        }
+                        admit(&next, reach)?;
+                        if !same_origin(&input.url, &next) {
+                            input.headers.retain(|(name, _)| {
+                                !["authorization", "cookie", "proxy-authorization"]
+                                    .contains(&name.to_ascii_lowercase().as_str())
+                            });
+                        }
+                        // As browsers and NSURLSession: 303, and a POST's 301/302,
+                        // continue as a GET without the body.
+                        if status == 303
+                            || (matches!(status, 301 | 302) && input.method == "POST")
+                        {
+                            if input.method != "HEAD" {
+                                input.method = "GET".into();
+                            }
+                            input.body.clear();
+                            input.headers.retain(|(name, _)| {
+                                !name.eq_ignore_ascii_case("content-type")
+                                    && !name.eq_ignore_ascii_case("content-length")
+                            });
+                        }
+                        input.url = next;
+                    }
+                }
+            }
+        }
+    }
+
+    enum Step {
+        Done(FetchResponse),
+        Redirect(u16, String),
+    }
+
+    /// Sends `input` on `request` and reads its answer, or the redirect it names.
+    unsafe fn exchange(
+        request: *mut c_void,
+        input: &FetchRequest,
+        chunks: Option<&std::sync::mpsc::Sender<Streamed>>,
+    ) -> Result<Step> {
+        // SAFETY: `request` is open for this call (or closed by `cancel`, which
+        // only makes the next call fail).
+        unsafe {
+            let disable = WINHTTP_DISABLE_COOKIES
+                | WINHTTP_DISABLE_REDIRECTS
+                | WINHTTP_DISABLE_AUTHENTICATION;
+            WinHttpSetOption(
+                Some(request),
+                WINHTTP_OPTION_DISABLE_FEATURE,
+                Some(&disable.to_ne_bytes()),
+            )
+            .map_err(|_| host_error())?;
+            // Older systems lack decompression; bodies then arrive as sent.
+            let _ = WinHttpSetOption(
+                Some(request),
+                WINHTTP_OPTION_DECOMPRESSION,
+                Some(&DECOMPRESS_ALL.to_ne_bytes()),
+            );
+            if !input.headers.is_empty() {
+                let mut lines = String::new();
+                for (name, value) in &input.headers {
+                    if name.contains(['\r', '\n', ':']) || value.contains(['\r', '\n']) {
+                        return Err(Error::Invalid("request header"));
+                    }
+                    lines.push_str(name);
+                    lines.push_str(": ");
+                    lines.push_str(value);
+                    lines.push_str("\r\n");
+                }
+                WinHttpAddRequestHeaders(
+                    request,
+                    &wide(&lines),
+                    WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+                )
+                .map_err(|_| host_error())?;
+            }
+            let body = (!input.body.is_empty()).then(|| input.body.as_ptr() as *const c_void);
+            let length = input.body.len() as u32;
+            WinHttpSendRequest(request, None, body, length, length, 0)
+                .map_err(|_| host_error())?;
+            WinHttpReceiveResponse(request, std::ptr::null_mut()).map_err(|_| host_error())?;
+
+            let status = number(request, WINHTTP_QUERY_STATUS_CODE).unwrap_or(200) as u16;
+            let headers = headers(request);
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let location = headers
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+                    .map(|(_, value)| value.clone());
+                if let Some(location) = location {
+                    return Ok(Step::Redirect(status, location));
+                }
+            }
+            if let Some(chunks) = chunks {
+                let _ = chunks.send(Streamed::Status(status));
+            }
+            // A declared size over the limit stops before any body arrives.
+            if number(request, WINHTTP_QUERY_CONTENT_LENGTH)
+                .is_some_and(|length| length as usize > input.max_response_bytes)
+            {
+                return Err(Error::Quota("response bytes"));
+            }
+            let mut body = vec![];
+            let mut streamed = 0usize;
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                let mut read = 0u32;
+                WinHttpReadData(
+                    request,
+                    buffer.as_mut_ptr() as *mut c_void,
+                    buffer.len() as u32,
+                    &mut read,
+                )
+                .map_err(|_| host_error())?;
+                if read == 0 {
+                    break;
+                }
+                let data = &buffer[..read as usize];
+                streamed = streamed.saturating_add(data.len());
+                if streamed > input.max_response_bytes {
+                    return Err(Error::Quota("response bytes"));
+                }
+                match chunks {
+                    // Counted against the limit, never kept.
+                    Some(chunks) => {
+                        let _ = chunks.send(Streamed::Data(data.to_vec()));
+                    }
+                    None => body.extend_from_slice(data),
+                }
+            }
+            Ok(Step::Done(FetchResponse {
+                status,
+                url: input.url.clone(),
+                headers,
+                body,
+            }))
+        }
+    }
+
+    unsafe fn number(request: *mut c_void, query: u32) -> Option<u32> {
+        let mut value = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        // SAFETY: a u32 out-buffer of the size given.
+        unsafe {
+            WinHttpQueryHeaders(
+                request,
+                query | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut value as *mut u32 as *mut c_void),
+                &mut size,
+                std::ptr::null_mut(),
+            )
+        }
+        .ok()
+        .map(|()| value)
+    }
+
+    /// The response's header fields, after its status line.
+    unsafe fn headers(request: *mut c_void) -> Vec<(String, String)> {
+        let mut size = 0u32;
+        // SAFETY: the first call only measures; the second fills a buffer of
+        // the measured size.
+        let raw = unsafe {
+            let _ = WinHttpQueryHeaders(
+                request,
+                WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                PCWSTR::null(),
+                None,
+                &mut size,
+                std::ptr::null_mut(),
+            );
+            let mut buffer = vec![0u16; size as usize / 2 + 1];
+            if WinHttpQueryHeaders(
+                request,
+                WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                PCWSTR::null(),
+                Some(buffer.as_mut_ptr() as *mut c_void),
+                &mut size,
+                std::ptr::null_mut(),
+            )
+            .is_err()
+            {
+                return vec![];
+            }
+            String::from_utf16_lossy(&buffer[..size as usize / 2])
+        };
+        raw.split("\r\n")
+            .skip(1)
+            .filter_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                Some((name.trim().to_owned(), value.trim().to_owned()))
+            })
+            .collect()
+    }
+}
+
 struct Http {
     result: Slot,
     task: Arc<Mutex<Option<system::Task>>>,

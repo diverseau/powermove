@@ -20,7 +20,7 @@ pub use coretext::{CoreTextRegistry, FontMemoryUsage, installed_family_axes};
 #[cfg(all(windows, feature = "system"))]
 mod directwrite;
 #[cfg(all(windows, feature = "system"))]
-pub use directwrite::{DirectWriteRegistry, FontMemoryUsage, RegistryError};
+pub use directwrite::{DirectWriteRegistry, FontMemoryUsage, RegistryError, installed_family_axes};
 /// The platform's font registry: CoreText on macOS, DirectWrite on Windows.
 #[cfg(all(target_os = "macos", feature = "system"))]
 pub type SystemRegistry = CoreTextRegistry;
