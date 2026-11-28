@@ -1,11 +1,17 @@
 //! The two shipped starter extensions, installed into the current profile.
+#[cfg(target_os = "macos")]
+use crate::dialogs::sheet_layout::native::colour;
 use crate::{
-    dialogs::{DialogId, Field, NativePiece, Surface, WindowId, sheet_layout::native::colour},
+    dialogs::{DialogId, Field, NativePiece, Surface, WindowId},
+    platform::NSWindow,
     sheets::{OpenSheet, SheetParts},
 };
 use gpui::App;
+#[cfg(target_os = "macos")]
 use objc2::{AnyThread, runtime::AnyObject};
-use objc2_app_kit::{NSBezelStyle, NSButton, NSColor, NSForegroundColorAttributeName, NSWindow};
+#[cfg(target_os = "macos")]
+use objc2_app_kit::{NSBezelStyle, NSButton, NSColor, NSForegroundColorAttributeName};
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSAttributedString, NSDictionary, NSString};
 use pm_compat_runner::manifest;
 use pm_design::Tokens;
@@ -128,12 +134,19 @@ pub(crate) fn surface() -> Surface {
     surface
 }
 
+/// Windows: the form sheet draws its default button in the accent.
+#[cfg(windows)]
+pub(crate) fn native_sheet(tokens: &Tokens) -> SheetParts {
+    crate::sheets::from_surface(&surface(), tokens)
+}
+#[cfg(target_os = "macos")]
 pub(crate) fn native_sheet(tokens: &Tokens) -> SheetParts {
     let parts = crate::sheets::from_surface(&surface(), tokens);
     parts.0.buttons["apply"].setBezelStyle(NSBezelStyle::Push);
     parts
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn set_create_enabled(button: &NSButton, enabled: bool, tokens: &Tokens) {
     button.setEnabled(enabled);
     // AppKit mutes the default bezel when the sheet is inactive. Keep the same
@@ -165,6 +178,11 @@ pub(crate) fn set_create_enabled(button: &NSButton, enabled: bool, tokens: &Toke
     }
 }
 
+#[cfg(windows)]
+fn name_text(sheet: &OpenSheet) -> String {
+    sheet.text("name")
+}
+#[cfg(target_os = "macos")]
 fn name_text(sheet: &OpenSheet) -> String {
     sheet
         .sheet
@@ -181,7 +199,12 @@ pub(crate) fn open(
     cx: &mut App,
     created: impl FnOnce(&mut App) + 'static,
 ) {
+    #[cfg(target_os = "macos")]
     if owner.attachedSheet().is_some() {
+        return;
+    }
+    #[cfg(windows)]
+    if pm_shell::sheet::attached(owner) {
         return;
     }
     let sheet = OpenSheet::present(native_sheet(tokens), owner, Some("name"));
@@ -193,12 +216,17 @@ pub(crate) fn open(
             match action.as_str() {
                 "cancel" => break,
                 "changed:name" => {
-                    sheet.sheet.set_footer_message("", tokens.colors.warning);
-                    set_create_enabled(
-                        &sheet.sheet.buttons["apply"],
-                        !name_text(&sheet).trim().is_empty(),
-                        &tokens,
-                    );
+                    let named = !name_text(&sheet).trim().is_empty();
+                    #[cfg(target_os = "macos")]
+                    {
+                        sheet.sheet.set_footer_message("", tokens.colors.warning);
+                        set_create_enabled(&sheet.sheet.buttons["apply"], named, &tokens);
+                    }
+                    #[cfg(windows)]
+                    {
+                        sheet.set_footer_message("", tokens.colors.warning);
+                        sheet.enable("apply", named);
+                    }
                 }
                 "apply" => {
                     let name = name_text(&sheet);
@@ -221,7 +249,10 @@ pub(crate) fn open(
                             cx.update(created);
                             return;
                         }
+                        #[cfg(target_os = "macos")]
                         Err(error) => sheet.sheet.set_footer_message(&error, tokens.colors.warning),
+                        #[cfg(windows)]
+                        Err(error) => sheet.set_footer_message(&error, tokens.colors.warning),
                     }
                 }
                 _ => {}

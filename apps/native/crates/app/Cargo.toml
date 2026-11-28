@@ -156,6 +156,9 @@ gpui_parley = { package = "gpui_ce_parley", path = "../../vendor/gpui-ce/crates/
 
 [target.'cfg(windows)'.dependencies]
 gpui_windows = { package = "gpui_ce_windows", path = "../../vendor/gpui-ce/crates/gpui_windows" }
+# The platform-neutral gpui_macos calls (launch trace, received drops),
+# named gpui_macos in main.rs.
+pm-macos-compat = { path = "../macos-compat" }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Com",

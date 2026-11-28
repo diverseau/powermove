@@ -271,9 +271,15 @@ impl Controller {
             while let Ok(action) = actions.recv().await {
                 let rate = open.text("fps");
                 if action == "changed:fps" {
+                    #[cfg(target_os = "macos")]
                     duration.setStringValue(&objc2_foundation::NSString::from_str(
                         &choice.duration(&rate),
                     ));
+                    #[cfg(windows)]
+                    {
+                        let _ = &duration;
+                        open.set_text("duration", &choice.duration(&rate));
+                    }
                     open.enable("import", choice.can_import(&rate));
                     continue;
                 }
@@ -341,7 +347,43 @@ impl Controller {
     }
 }
 
+/// The sheet on the shared Settings-sheet recipe; its duration is the
+/// `duration` value row.
+#[cfg(windows)]
+fn sheet(
+    choice: &Choice,
+    fps: &str,
+    window: &crate::platform::NSWindow,
+    tokens: &pm_design::Tokens,
+) -> (OpenSheet, ()) {
+    use crate::sheets::Sheet;
+    let warning = choice.warning();
+    let mut sheet = Sheet::new(TITLE, tokens, false);
+    let (body, minimum) = (
+        f64::from(tokens.typography.body),
+        f64::from(tokens.typography.minimum),
+    );
+    sheet.line(INTRO, body, tokens.colors.secondary);
+    sheet.line(&choice.count(), body, tokens.colors.text);
+    sheet.line(&choice.files(), minimum, tokens.colors.muted);
+    sheet.number("fps", "Frame rate", fps, "fps", true);
+    sheet.note("1–240 fps", "1–240 fps", tokens.colors.muted);
+    sheet.value("duration", "Clip duration", &choice.duration(fps));
+    if let Some((title, text)) = &warning {
+        sheet.line(title, body, tokens.colors.text);
+        sheet.line(text, minimum, tokens.colors.muted);
+        sheet.button("reimport", "Reimport…", true, false, false);
+    }
+    if !choice.required {
+        sheet.button("individual", "Individual Images", true, false, false);
+    }
+    sheet.button("cancel", "Cancel", true, false, true);
+    sheet.button("import", "Import Sequence", choice.can_import(fps), true, false);
+    sheet.footer(&choice.buttons(), warning.is_some().then_some("reimport"));
+    (OpenSheet::present((sheet, ()), window, Some("fps")), ())
+}
 /// The sheet on the shared Settings-sheet recipe, and its duration label.
+#[cfg(target_os = "macos")]
 fn sheet(
     choice: &Choice,
     fps: &str,

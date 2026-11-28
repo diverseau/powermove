@@ -1,0 +1,13 @@
+[package]
+name = "pm-macos-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The platform-neutral parts of gpui_macos the app calls, for other platforms."
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+parking_lot = "0.12.1"

@@ -5674,6 +5674,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pm-macos-compat"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+]
+
+[[package]]
 name = "pm-mcp"
 version = "0.1.0"
 dependencies = [
@@ -5782,6 +5789,7 @@ dependencies = [
  "pm-glsl",
  "pm-gpu",
  "pm-kernel",
+ "pm-macos-compat",
  "pm-mcp",
  "pm-media",
  "pm-model",

@@ -9,6 +9,10 @@
 // the Rust heap is "Malloc Small/Large" (not mimalloc's tag-100
 // "IOAccelerator"). A bare binary needs `MallocLargeCache=0` exported to match.
 
+// Off macOS, the platform-neutral gpui_macos calls (`pm-macos-compat`).
+#[cfg(not(target_os = "macos"))]
+extern crate pm_macos_compat as gpui_macos;
+
 mod action_toast;
 mod access;
 #[cfg(test)]
@@ -139,6 +143,7 @@ mod region_attach;
 mod settings_window;
 mod shader_panel;
 mod shape_tool;
+#[cfg_attr(windows, path = "windows/sheets.rs")]
 mod sheets;
 mod shortcuts;
 mod shuttle;
