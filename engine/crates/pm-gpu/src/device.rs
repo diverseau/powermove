@@ -53,6 +53,7 @@ impl Gpu {
     pub fn new(label: &str) -> Result<Gpu, DeviceError> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = backend();
+        desc.backend_options.dx12.shader_compiler = dx12_compiler();
         let instance = wgpu::Instance::new(desc);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -156,6 +157,22 @@ pub fn backend() -> wgpu::Backends {
 
 pub(crate) fn backend_name() -> &'static str {
     if cfg!(windows) { "DirectX 12" } else { "Metal" }
+}
+
+/// DXC beside the executable (the build copies it there, build.rs), else
+/// wgpu's choice. FXC rejects some of naga's HLSL ("not all control paths
+/// return a value" for a switch that returns in every case).
+pub fn dx12_compiler() -> wgpu::Dx12Compiler {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("dxcompiler.dll")))
+        .filter(|dll| dll.is_file());
+    match beside {
+        Some(dll) => wgpu::Dx12Compiler::DynamicDxc {
+            dxc_path: dll.to_string_lossy().into_owned(),
+        },
+        None => wgpu::Dx12Compiler::Auto,
+    }
 }
 
 #[cfg(windows)]

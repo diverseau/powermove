@@ -22,8 +22,18 @@ pub enum Family {
     },
 }
 
-/// Chrome's default generic families on macOS (`locale_settings_mac.grd`).
+/// Chrome's default generic families on macOS (`locale_settings_mac.grd`),
+/// and on Windows (`locale_settings_win.grd`).
 pub fn generic_family(name: &str) -> &'static str {
+    #[cfg(windows)]
+    return match name {
+        "serif" => "Times New Roman",
+        "monospace" => "Consolas",
+        "cursive" => "Comic Sans MS",
+        "fantasy" => "Impact",
+        _ => "Arial",
+    };
+    #[cfg(not(windows))]
     match name {
         "serif" => "Times",
         "monospace" => "Courier",

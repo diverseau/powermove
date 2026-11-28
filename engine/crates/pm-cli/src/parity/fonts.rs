@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_text::answers::{Answers, Query};
-use pm_text::registry::CoreTextRegistry;
+use pm_text::registry::SystemRegistry;
 
 /// One face of a font file as a standalone font: the face's own table
 /// directory with its tables copied. A plain sfnt is returned as is (face 0).
@@ -88,7 +88,7 @@ pub fn extract_face(data: &[u8], index: u32) -> Result<Vec<u8>, String> {
 /// The registry (created on first use: projects without text never touch
 /// CoreText) and the face bytes served so far.
 pub struct FontService {
-    registry: Option<CoreTextRegistry>,
+    registry: Option<SystemRegistry>,
     pub subsets: bool,
     /// Bytes per (blob, face index), as pm-wasm receives them.
     cache: BTreeMap<(String, u32), Arc<Vec<u8>>>,
@@ -103,8 +103,8 @@ impl FontService {
         }
     }
 
-    fn registry(&mut self) -> &mut CoreTextRegistry {
-        self.registry.get_or_insert_with(CoreTextRegistry::new)
+    fn registry(&mut self) -> &mut SystemRegistry {
+        self.registry.get_or_insert_with(SystemRegistry::new)
     }
 
     pub fn answer(&mut self, queries: &[Query]) -> Result<Answers, String> {

@@ -203,10 +203,10 @@ fn main() {
     println!("cargo:rustc-link-lib=static=OpenEXRCore-3_5");
     println!("cargo:rustc-link-lib=static=turbojpeg");
     if windows() {
-        // vcpkg builds OpenEXRCore against libdeflate and OpenJPH, and
+        // vcpkg builds OpenEXRCore against libdeflate, zstd and OpenJPH, and
         // TurboJPEG against libspng and zlib; MSVC's C++ runtime comes in
         // through the objects' default libraries.
-        for lib in ["deflatestatic", "openjph.0.32", "spng_static", "libzs"] {
+        for lib in ["deflatestatic", "zstd", "openjph.0.32", "spng_static", "libzs"] {
             println!("cargo:rustc-link-lib=static={lib}");
         }
     } else {

@@ -17,6 +17,15 @@
 mod coretext;
 #[cfg(all(target_os = "macos", feature = "system"))]
 pub use coretext::{CoreTextRegistry, FontMemoryUsage, installed_family_axes};
+#[cfg(all(windows, feature = "system"))]
+mod directwrite;
+#[cfg(all(windows, feature = "system"))]
+pub use directwrite::{DirectWriteRegistry, FontMemoryUsage, RegistryError};
+/// The platform's font registry: CoreText on macOS, DirectWrite on Windows.
+#[cfg(all(target_os = "macos", feature = "system"))]
+pub type SystemRegistry = CoreTextRegistry;
+#[cfg(all(windows, feature = "system"))]
+pub type SystemRegistry = DirectWriteRegistry;
 
 use crate::font::{FontDesc, WebDescriptors};
 use serde::{Deserialize, Serialize};

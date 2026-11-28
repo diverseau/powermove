@@ -56,6 +56,12 @@ objc2-core-foundation = "0.3.2"
 objc2-core-text = "0.3.2"
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGFont", "CGPath"] }
 
+[target.'cfg(windows)'.dependencies]
+# The DirectWrite font registry (src/registry/directwrite.rs).
+memmap2 = "0.9"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_DirectWrite"] }
+windows-core = "0.62"
+
 [dev-dependencies]
 flate2 = "1.1"
 
