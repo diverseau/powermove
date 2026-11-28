@@ -7,6 +7,7 @@ members = [
   "./crates/gpui_macos/",
   "./crates/gpui_apple/",
   "./crates/gpui_windows/",
+  "./crates/gpui_elements/",
   "./crates/gpui_macros/",
   "./crates/gpui_shared_string/",
   "./crates/gpui_collections/",

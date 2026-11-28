@@ -1240,6 +1240,7 @@ impl Editor {
             }
             ("panel", "close") => {
                 // The frame that shows it closed: its feel line (`PM_FEEL_TRACE`).
+                #[cfg(target_os = "macos")]
                 gpui_macos::feel::note_now("panel.close");
                 self.layout.close_panel(rest).map(|_| {
                     self.parked.remove(rest);
@@ -3685,6 +3686,10 @@ impl Editor {
                         }
                         if let Some(host) = &host {
                             host.borrow().stage_native_panels(panels);
+                            // Windows: the host reads the window's frame and
+                            // focus from GPUI each frame (AppKit reports them).
+                            #[cfg(windows)]
+                            host.borrow().note_frame(window);
                         }
                     },
                 )
@@ -3705,6 +3710,10 @@ impl Editor {
                         return;
                     }
                     let at = (f32::from(e.position.x), f32::from(e.position.y));
+                    #[cfg(windows)]
+                    if let Some(host) = &this.host {
+                        host.borrow().set_pointer(at);
+                    }
                     let hover = (!this.dragging_panel()).then(|| this
                         .geometry
                         .panels

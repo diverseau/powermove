@@ -2,8 +2,11 @@
 //! token colour) into a bitmap at the window's backing scale; the bitmap is
 //! cached per name, size, weight, colour and scale.
 use gpui::{prelude::*, *};
+#[cfg(target_os = "macos")]
 use objc2::AnyThread;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::*;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
@@ -93,6 +96,40 @@ fn draw(
         let buffer = image::RgbaImage::from_raw(side, side, pixels)?;
         return Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])));
     }
+    system_symbol(name, points, weight, color, scale)
+}
+
+/// Windows has no SF Symbols: a name without a vendored glyph draws nothing
+/// (its element keeps its size). Each such name is reported once, so the
+/// set still to draw is known.
+#[cfg(not(target_os = "macos"))]
+fn system_symbol(
+    name: &str,
+    _points: f32,
+    _weight: Weight,
+    _color: u32,
+    _scale: f32,
+) -> Option<Arc<RenderImage>> {
+    thread_local! {
+        static REPORTED: RefCell<std::collections::HashSet<String>> = RefCell::default();
+    }
+    REPORTED.with(|r| {
+        if r.borrow_mut().insert(name.to_string()) {
+            eprintln!("pm-shell: no glyph for SF Symbol {name:?}");
+        }
+    });
+    None
+}
+
+/// The SF Symbol `name`, drawn by AppKit into a bitmap.
+#[cfg(target_os = "macos")]
+fn system_symbol(
+    name: &str,
+    points: f32,
+    weight: Weight,
+    color: u32,
+    scale: f32,
+) -> Option<Arc<RenderImage>> {
     let symbol = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(name),
         None,

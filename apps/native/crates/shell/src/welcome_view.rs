@@ -124,7 +124,7 @@ impl WelcomeView {
             self.snapshots += 1;
             self.snapshots
         });
-        let build = self.snapshot.map(crate::stage::snapshot_build);
+        let build = self.snapshot.map(snapshot_build);
         for control in self.natives.values() {
             control.update(cx, |c, cx| {
                 if c.set_build_snapshot(build) {
@@ -180,7 +180,7 @@ impl WelcomeView {
                 window,
                 cx,
             );
-            control.set_build_snapshot(self.snapshot.map(crate::stage::snapshot_build));
+            control.set_build_snapshot(self.snapshot.map(snapshot_build));
             control.set_busy(busy);
             match size {
                 Size::Primary | Size::Wide if self.sheet => control.wide(wt().sheet_inner()),
@@ -1543,11 +1543,21 @@ impl WelcomeView {
         }
         let first = self.sheet_height == 0.;
         self.sheet_height = height;
+        // Windows: the sheet is a window of its own, grown to fit at once.
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (first, cx);
+            let width = window.viewport_size().width;
+            window.resize(size(width, px(height)));
+        }
+        #[cfg(target_os = "macos")]
         let Some(ns) = crate::settings_window::gpui_view(window).and_then(|v| v.window()) else {
             return;
         };
+        #[cfg(target_os = "macos")]
         let animate = !first && !self.tokens.accessibility.reduce_motion;
         // Not while GPUI draws: after this update's effects.
+        #[cfg(target_os = "macos")]
         window.defer(cx, move |_, _| {
             let frame = ns.frame();
             let content = ns.contentRectForFrameRect(frame);
@@ -2855,8 +2865,53 @@ fn preview(id: &str, window: &Window) -> Option<AnyElement> {
 }
 
 /// The Powermove mark, `size` points high, filled with `color`.
+/// The snapshot a card's buttons paint while a wave or a step change
+/// carries them.
+fn snapshot_build(revision: u64) -> crate::native_control::BuildSnapshot {
+    crate::native_control::BuildSnapshot {
+        revision: Some(revision),
+        ready: Some(0.),
+        filter: None,
+    }
+}
+
+/// Google's multicolour G, as its sign-in branding has it on a sign-in
+/// button (16 pt, drawn once at 2×).
+#[cfg(not(target_os = "macos"))]
+fn google_mark() -> Option<std::sync::Arc<RenderImage>> {
+    thread_local! {
+        static MARK: Option<std::sync::Arc<RenderImage>> = (|| {
+            use resvg::{tiny_skia, usvg};
+            let tree = usvg::Tree::from_str(
+                include_str!("../icons/brands/google-g.svg"),
+                &usvg::Options::default(),
+            )
+            .ok()?;
+            let side = 32u32;
+            let mut pixmap = tiny_skia::Pixmap::new(side, side)?;
+            let size = tree.size();
+            resvg::render(
+                &tree,
+                tiny_skia::Transform::from_scale(
+                    side as f32 / size.width(),
+                    side as f32 / size.height(),
+                ),
+                &mut pixmap.as_mut(),
+            );
+            let mut bgra = Vec::with_capacity(pixmap.data().len());
+            for p in pixmap.pixels() {
+                let c = p.demultiply();
+                bgra.extend_from_slice(&[c.blue(), c.green(), c.red(), c.alpha()]);
+            }
+            let buffer = image::RgbaImage::from_raw(side, side, bgra)?;
+            Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+        })();
+    }
+    MARK.with(Clone::clone)
+}
 /// Google's multicolour G, as its sign-in branding has it on a sign-in
 /// button (16 pt, drawn once).
+#[cfg(target_os = "macos")]
 fn google_mark() -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>> {
     thread_local! {
         static MARK: Option<objc2::rc::Retained<objc2_app_kit::NSImage>> = crate::settings_window::svg_image(

@@ -23,7 +23,7 @@ impl Render for Hello {
 }
 
 fn main() {
-    let platform = gpui_windows::WindowsPlatform::new(false).expect("Windows platform");
+    let platform = gpui_ce_windows::WindowsPlatform::new(false).expect("Windows platform");
     Application::with_platform(Rc::new(platform)).run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(480.), px(320.)), cx);
         cx.open_window(

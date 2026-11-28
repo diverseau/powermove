@@ -1,0 +1,821 @@
+//! The Windows editor window host: what `native.rs` is on macOS, over GPUI
+//! and Win32 instead of AppKit. The window's chrome (the toolbar, its tabs,
+//! menus and the palette) is drawn by GPUI in the window itself; keys are
+//! read before GPUI dispatches them, resolved against the keymap (Ctrl is
+//! the keymap's `ctrl`, the Windows twin of every `cmd` row) and sent to the
+//! editor as commands, as AppKit's key monitor does.
+
+use crate::keyboard::{Class, Effect, Key, Resolver};
+pub use crate::native_model::{
+    ADD, ADD_3D, AgentStatus, Command, ExportActivity, ExtensionAddMenuItem, ExtensionMenuItem,
+    ExtensionMenuSection, ExtensionToolbarItem, ExtensionToolbarMod, MenuEntry, MenuState,
+    PROJECT_MENU_RECENT, SHAPES, TaskStatus, document_subtitle, opens_in_place,
+    project_menu_entries, zoom_limit,
+};
+pub(crate) use crate::native_model::NativePanelGeometry;
+use crate::transient::Choice;
+use pm_design::{Accessibility, Scheme, Tokens};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+/// Prints once per name what this build does not do on Windows yet, so the
+/// gaps show in a run's log rather than as silence.
+pub(crate) fn not_yet(what: &str) {
+    thread_local! {
+        static SAID: RefCell<std::collections::HashSet<String>> = RefCell::default();
+    }
+    SAID.with(|s| {
+        if s.borrow_mut().insert(what.to_owned()) {
+            eprintln!("pm-shell (Windows): {what} is not available yet");
+        }
+    });
+}
+
+/// The system's accessibility settings: Windows' animation, contrast and
+/// transparency switches. Development builds may force them as on macOS
+/// (`PM_NATIVE_ACCESSIBILITY=reduce-motion,…`).
+pub fn settings() -> Accessibility {
+    let forced = if cfg!(debug_assertions) {
+        std::env::var("PM_NATIVE_ACCESSIBILITY").unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let on = |name: &str| forced.split(',').any(|f| f.trim() == name);
+    Accessibility {
+        reduce_transparency: on("reduce-transparency") || !system::transparency_effects(),
+        increase_contrast: on("increase-contrast") || system::high_contrast(),
+        reduce_motion: on("reduce-motion") || !system::client_area_animation(),
+    }
+}
+
+/// The light or dark scheme apps are asked to use
+/// (`HKCU\…\Themes\Personalize\AppsUseLightTheme`).
+pub fn system_scheme() -> Scheme {
+    if system::apps_use_light_theme() {
+        Scheme::Light
+    } else {
+        Scheme::Dark
+    }
+}
+
+/// The system accent colour (0xRRGGBB) for `scheme`: Windows has one accent
+/// for both.
+pub fn system_accent(_scheme: Scheme) -> Option<u32> {
+    system::accent_color()
+}
+
+mod system {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+    };
+
+    pub fn client_area_animation() -> bool {
+        let mut on = 1i32;
+        // SAFETY: the out parameter is a BOOL.
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&mut on as *mut i32).cast(), 0)
+        };
+        ok == 0 || on != 0
+    }
+
+    pub fn high_contrast() -> bool {
+        use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+        let mut hc: HIGHCONTRASTW = unsafe { std::mem::zeroed() };
+        hc.cbSize = std::mem::size_of::<HIGHCONTRASTW>() as u32;
+        // SAFETY: the out parameter is a HIGHCONTRASTW of the stated size.
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                hc.cbSize,
+                (&mut hc as *mut HIGHCONTRASTW).cast(),
+                0,
+            )
+        };
+        ok != 0 && hc.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+
+    fn personalize(name: &str) -> Option<u32> {
+        windows_registry::CURRENT_USER
+            .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+            .ok()?
+            .get_u32(name)
+            .ok()
+    }
+
+    pub fn transparency_effects() -> bool {
+        personalize("EnableTransparency").is_none_or(|v| v != 0)
+    }
+
+    pub fn apps_use_light_theme() -> bool {
+        personalize("AppsUseLightTheme").is_some_and(|v| v != 0)
+    }
+
+    /// DWM's colourization colour, `0xAARRGGBB`.
+    pub fn accent_color() -> Option<u32> {
+        use windows_sys::Win32::Graphics::Dwm::DwmGetColorizationColor;
+        let (mut color, mut opaque) = (0u32, 0i32);
+        // SAFETY: both out parameters are local.
+        if unsafe { DwmGetColorizationColor(&mut color, &mut opaque) } < 0 {
+            return None;
+        }
+        Some(color & 0x00FF_FFFF)
+    }
+}
+
+// Window bookkeeping, as AppKit's window numbers are on macOS: each editor
+// window's session id, its host and its command route.
+thread_local! {
+    static HOSTS: RefCell<HashMap<gpui::WindowId, std::rc::Weak<RefCell<Host>>>> =
+        RefCell::new(HashMap::new());
+    static WINDOW_IDS: RefCell<HashMap<gpui::WindowId, u64>> = RefCell::new(HashMap::new());
+    static FRONT: Cell<Option<gpui::WindowId>> = const { Cell::new(None) };
+    static RESTORE_TAB_INDEX: RefCell<HashMap<u64, usize>> = RefCell::new(HashMap::new());
+}
+static RESTORE_ARRANGING: AtomicBool = AtomicBool::new(false);
+static FRONT_RESTORING: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_restore_arranging(arranging: bool) {
+    RESTORE_ARRANGING.store(arranging, Ordering::Release);
+}
+pub fn restore_arranging() -> bool {
+    RESTORE_ARRANGING.load(Ordering::Acquire)
+}
+pub fn set_front_restoring(id: Option<u64>) {
+    FRONT_RESTORING.store(id.unwrap_or(0), Ordering::Release);
+}
+/// The front window still opening its restored project, if one is.
+pub fn front_restoring() -> Option<u64> {
+    Some(FRONT_RESTORING.load(Ordering::Acquire)).filter(|id| *id != 0)
+}
+/// The session id of the editor window in front.
+pub fn front_window_id() -> Option<u64> {
+    let front = FRONT.with(Cell::get)?;
+    WINDOW_IDS.with(|m| m.borrow().get(&front).copied())
+}
+pub fn live_window_ids() -> Vec<u64> {
+    WINDOW_IDS.with(|m| m.borrow().values().copied().filter(|id| *id != 0).collect())
+}
+/// A restored window's place in its group's strip.
+pub fn restore_tab_index(id: u64, index: usize) {
+    RESTORE_TAB_INDEX.with(|m| m.borrow_mut().insert(id, index));
+}
+/// Tabs join their leader's window on Windows as windows of their own for
+/// now: the strip that shows them is drawn by the toolbar.
+pub(crate) fn join_restored_tab(_leader: u64, _member: u64) {}
+/// Brings the restored window `id` in front.
+pub fn bring_session_window(id: u64) {
+    let window = WINDOW_IDS.with(|m| {
+        m.borrow()
+            .iter()
+            .find(|(_, v)| **v == id)
+            .map(|(w, _)| *w)
+    });
+    let host = window.and_then(|w| HOSTS.with(|h| h.borrow().get(&w).and_then(|h| h.upgrade())));
+    if let Some(host) = host {
+        let _ = host.borrow().sender.try_send(Command {
+            name: "activateWindow".into(),
+            args: vec![],
+            token: None,
+        });
+    }
+}
+/// The bounds of the editor window in front, for cascading a new one:
+/// `[x, y, width, height]` in screen points, top-left.
+pub fn editor_frame() -> Option<[f64; 4]> {
+    let front = FRONT.with(Cell::get)?;
+    let host = HOSTS.with(|h| h.borrow().get(&front).and_then(|h| h.upgrade()))?;
+    let frame = host.borrow().frame.get();
+    Some(frame)
+}
+
+/// Registers the menu bar's commands. Windows draws the menu in the
+/// window's title bar (`crate::view`), from `crate::menu::menus`.
+pub fn install_menus() {}
+/// The app's accent follows the system's on Windows.
+pub fn install_accent() {}
+/// Windows identifies the app by its executable and its AppUserModelID.
+pub fn install_identity() {
+    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    let id: Vec<u16> = "Powermove.Powermove\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated wide string.
+    unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+}
+/// The app's appearance follows `t` (light or dark) in every window.
+pub fn app_appearance(_t: &Tokens) {}
+
+/// The Edit menu's Undo and Redo, named by the front project's history.
+pub fn history_titles(undo: Option<&str>, redo: Option<&str>) {
+    PROJECT_HISTORY.with(|h| *h.borrow_mut() = [undo.map(str::to_owned), redo.map(str::to_owned)]);
+}
+thread_local! {
+    static PROJECT_HISTORY: RefCell<[Option<String>; 2]> = const { RefCell::new([None, None]) };
+}
+/// The Edit menu's Undo (`index` 0) or Redo (1) title.
+pub(crate) fn history_title(index: usize) -> String {
+    let verb = ["Undo", "Redo"][index];
+    PROJECT_HISTORY.with(|h| {
+        h.borrow()[index]
+            .as_deref()
+            .map_or_else(|| verb.to_owned(), |label| format!("{verb} {label}"))
+    })
+}
+
+/// A text editor's own undo: Windows fields keep their history inside the
+/// GPUI element, so the window's context undo never passes through.
+pub fn composer_passes(_name: &str) -> bool {
+    false
+}
+/// Hands keys typed into a field that is closing over to it (macOS replays
+/// them); GPUI fields have them already.
+pub fn flush_typing() {}
+/// Sends `name` (`command/arg/…`) to the editor in front, as a menu item.
+pub fn send_menu_command(name: &str) {
+    let mut parts = name.split('/');
+    let command = Command {
+        name: parts.next().unwrap_or_default().into(),
+        args: parts.map(serde_json::Value::from).collect(),
+        token: None,
+    };
+    let Some(front) = FRONT.with(Cell::get) else {
+        return;
+    };
+    if let Some(host) = HOSTS.with(|h| h.borrow().get(&front).and_then(|h| h.upgrade())) {
+        let _ = host.borrow().sender.try_send(command);
+    }
+}
+/// Checkmarks for View ▸ 3D: the drawn menu asks `on` as it opens.
+pub fn check_view3d(_on: &dyn Fn(&str, &str) -> bool) {}
+
+/// Whether `window` shows on screen (not minimized).
+pub fn window_shown(window: &gpui::Window) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return false;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return false;
+    };
+    let hwnd = handle.hwnd.get() as *mut core::ffi::c_void;
+    // SAFETY: the window's own live handle.
+    unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+}
+
+/// Every editor window's host, front first.
+fn hosts() -> Vec<Rc<RefCell<Host>>> {
+    let front = FRONT.with(Cell::get);
+    let mut all: Vec<_> = HOSTS.with(|h| {
+        h.borrow()
+            .iter()
+            .filter_map(|(id, host)| host.upgrade().map(|host| (*id, host)))
+            .collect()
+    });
+    all.sort_by_key(|(id, _)| Some(*id) != front);
+    all.into_iter().map(|(_, h)| h).collect()
+}
+
+/// What an editor window's chrome needs, kept by its host: the toolbar's
+/// state, the document's title, and the keys and commands it routes.
+pub struct Host {
+    pub window: gpui::AnyWindowHandle,
+    window_id: gpui::WindowId,
+    /// The window's bounds in screen points `[x, y, width, height]`,
+    /// top-left, as of its last frame.
+    pub frame: Cell<[f64; 4]>,
+    pub fullscreen: Cell<bool>,
+    pub key: Cell<bool>,
+    /// The viewer's slot in the window's content points (top-left).
+    pub viewer_rect: Rc<Cell<Option<crate::layout::Rect>>>,
+    pub viewer_split: Cell<u8>,
+    pub viewer_tiles: Rc<RefCell<Vec<crate::layout::Rect>>>,
+    pub viewer_corners: Cell<[bool; 2]>,
+    pub splitter_focus: bool,
+    pub keyboard_control_focus: Cell<bool>,
+    pub keyboard_navigated: Cell<bool>,
+    pub extension_toolbar_context: Cell<bool>,
+    pub canvas_focus: Cell<bool>,
+    pub studio_flying: Rc<Cell<bool>>,
+    pub viewer_crop: Rc<Cell<Option<[u32; 4]>>>,
+    pub tokens: Tokens,
+    /// Commands contributed at runtime, listed in the palette after built-ins.
+    pub contributed_choices: Vec<Choice>,
+    pub native_panels: Rc<RefCell<Vec<(String, crate::layout::Rect)>>>,
+    pub native_panel_clips: Rc<RefCell<Vec<(String, crate::layout::Rect)>>>,
+    pub native_panel_fades: Rc<RefCell<Vec<(String, [f64; 2])>>>,
+    pub native_style: Option<Rc<dyn Fn(&Tokens)>>,
+    pub native_pending: Option<Rc<dyn Fn() -> bool>>,
+    pub native_present: Option<Rc<dyn Fn(f64, f64) -> bool>>,
+    pub restored_project: Option<(String, bool)>,
+    pub restored_front: bool,
+    pub restored_pages: Vec<String>,
+    pub restored_name: Option<String>,
+    /// The toolbar's state, read by the drawn chrome.
+    pub chrome: Rc<RefCell<Chrome>>,
+    sender: async_channel::Sender<Command>,
+    resolver: Resolver,
+    contributed: Vec<crate::keyboard::Binding>,
+    recording: bool,
+    next_token: u64,
+    pointer: Cell<(f32, f32)>,
+    menu_state: RefCell<Option<MenuState>>,
+    session_id: Cell<u64>,
+}
+
+/// The drawn toolbar's state (what the AppKit toolbar's items show on
+/// macOS).
+#[derive(Default)]
+pub struct Chrome {
+    pub document: (String, String),
+    pub edited: bool,
+    pub home: bool,
+    pub pages: (Vec<(String, String)>, Option<usize>),
+    pub tool: String,
+    pub shape: String,
+    pub export: Option<ExportActivity>,
+    pub agent: AgentStatus,
+    pub agent_button: (bool, bool),
+    pub task: Option<TaskStatus>,
+    pub receiving_drops: usize,
+    pub attention: bool,
+    pub extension_items: Vec<ExtensionToolbarItem>,
+    pub extension_mods: Vec<ExtensionToolbarMod>,
+    pub add_items: Vec<ExtensionAddMenuItem>,
+    pub agent_launcher: Option<crate::agent_launcher::Snapshot>,
+    /// A context menu the window shows: its rows and where (content points).
+    pub menu: Option<(Vec<MenuEntry>, f32, f32, Option<String>)>,
+    pub agent_undo: Option<(u64, u64)>,
+    pub agent_effect_frames: u64,
+}
+
+impl Host {
+    /// Installs the host in `w`: commands from its chrome and keys reach the
+    /// returned receiver, as macOS's toolbar and key monitor do.
+    pub fn install(
+        w: &mut gpui::Window,
+        t: Tokens,
+        cx: &mut gpui::App,
+    ) -> (Rc<RefCell<Self>>, async_channel::Receiver<Command>) {
+        let (sender, receiver) = async_channel::unbounded();
+        let window = w.window_handle();
+        let window_id = window.window_id();
+        let host = Rc::new(RefCell::new(Host {
+            window,
+            window_id,
+            frame: Cell::new(frame_of(w)),
+            fullscreen: Cell::new(w.is_fullscreen()),
+            key: Cell::new(w.is_window_active()),
+            viewer_rect: Rc::default(),
+            viewer_split: Cell::new(0),
+            viewer_tiles: Rc::default(),
+            viewer_corners: Cell::new([false; 2]),
+            splitter_focus: false,
+            keyboard_control_focus: Cell::new(false),
+            keyboard_navigated: Cell::new(false),
+            extension_toolbar_context: Cell::new(false),
+            canvas_focus: Cell::new(true),
+            studio_flying: Rc::default(),
+            viewer_crop: Rc::default(),
+            tokens: t,
+            contributed_choices: vec![],
+            native_panels: Rc::default(),
+            native_panel_clips: Rc::default(),
+            native_panel_fades: Rc::default(),
+            native_style: None,
+            native_pending: None,
+            native_present: None,
+            restored_project: None,
+            restored_front: false,
+            restored_pages: vec![],
+            restored_name: None,
+            chrome: Rc::default(),
+            sender,
+            resolver: Resolver::with(crate::keymap::current()),
+            contributed: vec![],
+            recording: false,
+            next_token: 0,
+            pointer: Cell::new((0., 0.)),
+            menu_state: RefCell::new(None),
+            session_id: Cell::new(0),
+        }));
+        HOSTS.with(|h| h.borrow_mut().insert(window_id, Rc::downgrade(&host)));
+        WINDOW_IDS.with(|m| m.borrow_mut().insert(window_id, 0));
+        FRONT.with(|f| f.set(Some(window_id)));
+        // Keys: resolved against the keymap before GPUI dispatches them.
+        let weak = Rc::downgrade(&host);
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(host) = weak.upgrade() else {
+                return;
+            };
+            if window.window_handle().window_id() != window_id {
+                return;
+            }
+            let Ok(mut h) = host.try_borrow_mut() else {
+                return;
+            };
+            if h.key_down(&event.keystroke, window, cx) {
+                cx.stop_propagation();
+            }
+        })
+        .detach();
+        (host, receiver)
+    }
+
+    /// A key pressed in this window: true when the keymap took it.
+    fn key_down(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut gpui::Window,
+        _cx: &mut gpui::App,
+    ) -> bool {
+        let chord = chord(keystroke);
+        if self.recording {
+            self.recording = false;
+            let _ = self.sender.try_send(Command {
+                name: "shortcuts.recorded".into(),
+                args: vec![serde_json::Value::from(chord)],
+                token: None,
+            });
+            return true;
+        }
+        self.next_token += 1;
+        let token = self.next_token;
+        let field = crate::typing::expecting() || crate::text::has_field_focus(window);
+        let effects = self.resolver.submit(Key {
+            token,
+            chord,
+            field,
+            repeat: false,
+            up: false,
+            compat: false,
+        });
+        let mut took = false;
+        for effect in effects {
+            match effect {
+                Effect::Dispatch {
+                    token,
+                    command,
+                    args,
+                    class,
+                } => {
+                    took = true;
+                    crate::telemetry::command(&command, pm_telemetry::Via::Shortcut);
+                    let _ = self.sender.try_send(Command {
+                        name: command,
+                        args,
+                        token: (class != Class::NeverDeclines).then_some(token),
+                    });
+                }
+                Effect::Consumed(_) => took = true,
+                Effect::Replay(_) => {}
+            }
+        }
+        took
+    }
+
+    pub fn focus_canvas(&mut self) {
+        self.canvas_focus.set(true);
+    }
+    pub fn focus_toolbar(&self, _reverse: bool) -> bool {
+        not_yet("toolbar keyboard focus");
+        false
+    }
+    pub fn smoke_validate(&self) {}
+    pub fn set_home_title(&self) {
+        self.chrome.borrow_mut().document = ("Home".into(), String::new());
+    }
+    pub fn shown_project_name(&self) -> Option<String> {
+        let chrome = self.chrome.borrow();
+        (!chrome.home && !chrome.document.0.is_empty()).then(|| chrome.document.0.clone())
+    }
+    pub fn set_attention(&self, on: bool) {
+        self.chrome.borrow_mut().attention = on;
+    }
+    pub fn tab_shown(&self) -> bool {
+        true
+    }
+    pub fn set_document_metadata(
+        &self,
+        title: &str,
+        subtitle: &str,
+        edited: bool,
+        _path: Option<&std::path::Path>,
+    ) {
+        let mut chrome = self.chrome.borrow_mut();
+        chrome.document = (title.into(), subtitle.into());
+        chrome.edited = edited;
+    }
+    pub fn sync_tabs(&self) {}
+    pub fn set_pages(&self, pages: Vec<(String, String)>, shown: Option<usize>) {
+        self.chrome.borrow_mut().pages = (pages, shown);
+    }
+    pub fn shown_page(&self) -> Option<String> {
+        let chrome = self.chrome.borrow();
+        let (pages, shown) = &chrome.pages;
+        shown.and_then(|i| pages.get(i)).map(|(id, _)| id.clone())
+    }
+    pub fn set_home(&self, home: bool) {
+        self.chrome.borrow_mut().home = home;
+    }
+    pub fn sidebar_width(&self) -> f32 {
+        self.tokens.metrics.sidebar
+    }
+    pub fn review_resize(&self, _dw: f64, _dh: f64) {}
+    pub fn review_popup(&self, _action: &str, _value: &str) {}
+    pub fn review_tab(&self, _action: &str, _index: usize) {}
+    pub fn view_tree(&self) -> String {
+        String::new()
+    }
+    pub fn document_title(&self) -> (String, String) {
+        self.chrome.borrow().document.clone()
+    }
+    pub fn update_tokens(&mut self, t: Tokens) {
+        self.tokens = t;
+        if let Some(style) = &self.native_style {
+            style(&self.tokens);
+        }
+    }
+    pub fn replayed(&mut self, token: u64) {
+        let _ = self.resolver.replayed(token);
+    }
+    pub fn flush_typing(_host: &Rc<RefCell<Self>>) {}
+    pub(crate) fn shell_owns_history(&self) -> bool {
+        !crate::typing::expecting()
+    }
+    pub fn resolve(&mut self, token: u64, handled: bool) {
+        let effects = self.resolver.resolve(token, handled);
+        for effect in effects {
+            if let Effect::Dispatch { command, args, .. } = effect {
+                let _ = self.sender.try_send(Command {
+                    name: command,
+                    args,
+                    token: None,
+                });
+            }
+        }
+    }
+    /// The viewer's transform: Windows composes the engine's frame in GPUI,
+    /// so there is no separate layer to place.
+    pub fn viewer_transform(&mut self, _dimensions: [f64; 2], _zoom: Option<f64>, _pan: [f64; 2]) {}
+    pub fn defer_viewer_raster(&mut self, _active: bool) {}
+    pub fn place_cached_viewer(&mut self) {}
+    pub fn reveal_viewer_raster(&mut self) {}
+    pub fn viewer_zoom_limit(&self, dimensions: [f64; 2]) -> f64 {
+        zoom_limit(dimensions, 1.)
+    }
+    pub fn add_bindings(&mut self, bindings: impl IntoIterator<Item = crate::keyboard::Binding>) {
+        self.contributed.extend(bindings);
+        self.rebuild_bindings(crate::keymap::current());
+    }
+    fn rebuild_bindings(&mut self, base: Vec<crate::keyboard::Binding>) {
+        self.resolver.bindings = base;
+        self.resolver
+            .bindings
+            .extend(self.contributed.iter().cloned());
+        self.resolver
+            .bindings
+            .sort_by_key(|b| std::cmp::Reverse(b.priority));
+    }
+    pub fn set_keymap(&mut self, table: Vec<crate::keyboard::Binding>) {
+        crate::keymap::set_current(table.clone());
+        self.rebuild_bindings(table);
+    }
+    pub fn record_next_key(&mut self, on: bool) {
+        self.recording = on;
+    }
+    pub fn set_contributed_bindings(
+        &mut self,
+        owner: &str,
+        bindings: impl IntoIterator<Item = crate::keyboard::Binding>,
+    ) {
+        self.contributed.retain(|b| !b.id.starts_with(owner));
+        self.add_bindings(bindings);
+    }
+    pub fn set_viewer_label(&self, _label: &str) {}
+    /// Where the pointer was last seen, in the window content's points.
+    pub fn pointer(&self) -> (f32, f32) {
+        self.pointer.get()
+    }
+    pub(crate) fn set_pointer(&self, at: (f32, f32)) {
+        self.pointer.set(at);
+    }
+    /// The drawn toolbar's height: content starts below it.
+    pub fn toolbar_inset(&self) -> f32 {
+        self.tokens.metrics.toolbar
+    }
+    pub(crate) fn stage_native_panels(&self, geometry: &NativePanelGeometry) {
+        *self.native_panels.borrow_mut() = geometry.bodies.clone();
+        *self.native_panel_clips.borrow_mut() = geometry.clips.clone();
+        *self.native_panel_fades.borrow_mut() = geometry.fades.clone();
+    }
+    pub fn frame(&self) -> [f64; 4] {
+        self.frame.get()
+    }
+    pub(crate) fn note_frame(&self, w: &gpui::Window) {
+        self.frame.set(frame_of(w));
+        self.fullscreen.set(w.is_fullscreen());
+        let active = w.is_window_active();
+        self.key.set(active);
+        if active {
+            FRONT.with(|f| f.set(Some(self.window_id)));
+        }
+    }
+    pub fn persist_other_tabs(&self) {}
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen.get()
+    }
+    pub fn is_key(&self) -> bool {
+        self.key.get()
+    }
+    pub fn set_window_id(&self, id: u64) {
+        self.session_id.set(id);
+        WINDOW_IDS.with(|m| m.borrow_mut().insert(self.window_id, id));
+    }
+    pub fn page_ids(&self) -> Vec<String> {
+        self.chrome
+            .borrow()
+            .pages
+            .0
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+    pub fn tab_index(&self) -> usize {
+        RESTORE_TAB_INDEX.with(|m| {
+            m.borrow()
+                .get(&self.session_id.get())
+                .copied()
+                .unwrap_or(0)
+        })
+    }
+    pub fn tab_leader(&self) -> Option<u64> {
+        None
+    }
+    pub fn apply_frame(&self, frame: [f64; 4], fullscreen: bool) {
+        self.frame.set(frame);
+        self.fullscreen.set(fullscreen);
+    }
+    pub fn cascade_from(&self, from: [f64; 4]) {
+        self.frame.set([from[0] + 24., from[1] + 24., from[2], from[3]]);
+    }
+    pub fn join_tabs(&self, _leader: u64) {}
+    pub fn tab_info(&self) -> (usize, bool) {
+        (1, false)
+    }
+    pub fn publish_menu_state(&self, state: &MenuState) {
+        *self.menu_state.borrow_mut() = Some(state.clone());
+        self.chrome.borrow_mut().tool = state.tool.clone();
+    }
+    pub fn menu_state(&self) -> Option<MenuState> {
+        self.menu_state.borrow().clone()
+    }
+    pub fn select_shape(&self, variant: &str) {
+        self.chrome.borrow_mut().shape = variant.into();
+    }
+    pub fn select_tool(&self, command: &str) {
+        self.chrome.borrow_mut().tool = command.into();
+    }
+    pub fn open_palette(&mut self, _state: &MenuState) {
+        not_yet("the command palette");
+    }
+    pub fn context_menu(&self, items: &[MenuEntry], x: f32, y: f32) {
+        self.context_menu_with_completion(items, x, y, None);
+    }
+    pub fn context_menu_with_completion(
+        &self,
+        items: &[MenuEntry],
+        x: f32,
+        y: f32,
+        completion: Option<String>,
+    ) {
+        self.chrome.borrow_mut().menu = Some((items.to_vec(), x, y, completion));
+    }
+    pub fn prompt_workspace_name(&self, _workspace: &str) {
+        not_yet("Save Workspace");
+    }
+    pub fn edit_workspace_definition(&self, _json: &str) {
+        not_yet("the workspace definition editor");
+    }
+    pub fn on_release(&self, _token: u64, _name: &str, _args: Vec<serde_json::Value>) -> bool {
+        false
+    }
+    pub fn send_command(&self, name: &str, args: Vec<serde_json::Value>) {
+        let _ = self.sender.try_send(Command {
+            name: name.into(),
+            args,
+            token: None,
+        });
+    }
+    pub fn dismiss_transients(&self) {
+        self.chrome.borrow_mut().menu = None;
+    }
+    pub fn popup(&mut self, _field: bool) {
+        not_yet("the field menu");
+    }
+    pub fn system(&self, name: &str) -> bool {
+        match name {
+            "quit" | "closeWindow" | "closeTab" => {
+                let _ = self.sender.try_send(Command {
+                    name: format!("window.{name}"),
+                    args: vec![],
+                    token: None,
+                });
+                true
+            }
+            _ => false,
+        }
+    }
+    pub fn set_export_progress(&mut self, activity: Option<ExportActivity>) {
+        self.chrome.borrow_mut().export = activity;
+    }
+    pub fn set_agent_launcher(&mut self, snapshot: crate::agent_launcher::Snapshot) {
+        self.chrome.borrow_mut().agent_launcher = Some(snapshot);
+    }
+    pub fn set_agent_button_context(&self, has_project: bool, panel_visible: bool) {
+        self.chrome.borrow_mut().agent_button = (has_project, panel_visible);
+    }
+    pub fn set_extension_toolbar(&mut self, items: &[ExtensionToolbarItem]) {
+        self.chrome.borrow_mut().extension_items = items.to_vec();
+    }
+    pub fn set_extension_toolbar_mods(&mut self, mods: &[ExtensionToolbarMod]) {
+        self.chrome.borrow_mut().extension_mods = mods.to_vec();
+    }
+    pub fn set_extension_add_items(&mut self, entries: &[ExtensionAddMenuItem]) {
+        self.chrome.borrow_mut().add_items = entries.to_vec();
+    }
+    pub fn agent_effect_frames(&self) -> u64 {
+        self.chrome.borrow().agent_effect_frames
+    }
+    pub fn set_agent_status(&mut self, status: AgentStatus) {
+        self.chrome.borrow_mut().agent = status;
+    }
+    pub fn begin_agent_undo(&mut self, document: Option<u64>) -> Option<u64> {
+        let document = document?;
+        let mut chrome = self.chrome.borrow_mut();
+        let version = chrome.agent_undo.map_or(1, |(_, v)| v + 1);
+        chrome.agent_undo = Some((document, version));
+        Some(version)
+    }
+    pub fn agent_undo_pending(&self, document: Option<u64>, version: u64) -> bool {
+        self.chrome.borrow().agent_undo == document.map(|d| (d, version))
+    }
+    pub fn set_task(&mut self, status: Option<TaskStatus>) {
+        self.chrome.borrow_mut().task = status;
+    }
+    pub fn set_receiving_drops(&mut self, pending: usize) {
+        self.chrome.borrow_mut().receiving_drops = pending;
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let id = self.window_id;
+        HOSTS.with(|h| h.borrow_mut().remove(&id));
+        WINDOW_IDS.with(|m| m.borrow_mut().remove(&id));
+        FRONT.with(|f| {
+            if f.get() == Some(id) {
+                f.set(None);
+            }
+        });
+    }
+}
+
+/// `w`'s bounds in screen points, `[x, y, width, height]`.
+fn frame_of(w: &gpui::Window) -> [f64; 4] {
+    let b = w.bounds();
+    [
+        f32::from(b.origin.x) as f64,
+        f32::from(b.origin.y) as f64,
+        f32::from(b.size.width) as f64,
+        f32::from(b.size.height) as f64,
+    ]
+}
+
+/// A keystroke as the keymap writes chords: modifiers in the table's order
+/// (`ctrl`, `alt`, `shift`, `cmd` for the Windows key), then the key.
+pub(crate) fn chord(k: &gpui::Keystroke) -> String {
+    let mut out = String::new();
+    let m = &k.modifiers;
+    if m.platform {
+        out.push_str("cmd+");
+    }
+    if m.control {
+        out.push_str("ctrl+");
+    }
+    if m.alt {
+        out.push_str("alt+");
+    }
+    if m.shift {
+        out.push_str("shift+");
+    }
+    let key = match k.key.as_str() {
+        "space" => " ",
+        "backspace" => "backspace",
+        key => key,
+    };
+    out.push_str(key);
+    out
+}

@@ -16,20 +16,15 @@ pub mod input;
 pub mod drag;
 pub mod agent_menu;
 pub mod area;
-#[cfg(target_os = "macos")]
 pub mod brand;
-#[cfg(target_os = "macos")]
 pub mod ease;
-#[cfg(target_os = "macos")]
 pub mod grade;
-#[cfg(target_os = "macos")]
 pub mod integration;
 pub mod keyboard;
 pub mod keymap;
-#[cfg(target_os = "macos")]
 pub mod kit;
 pub mod layout;
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, path = "windows/host.rs")]
 mod macos;
 /// The tokens that do not change with the appearance (sizes, text steps,
 /// ink steps, fixed art colours): readable on any thread, without AppKit.
@@ -39,66 +34,68 @@ pub fn scale() -> &'static pm_design::Tokens {
 }
 pub mod menu;
 pub mod menu_input;
-#[cfg(target_os = "macos")]
 pub mod motion;
 pub mod pill;
 #[cfg(target_os = "macos")]
 pub mod slot_stage;
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, path = "windows/native.rs")]
 mod native;
-#[cfg(target_os = "macos")]
+mod native_model;
+#[cfg_attr(windows, path = "windows/native_control.rs")]
 pub mod native_control;
-#[cfg(target_os = "macos")]
-#[cfg(target_os = "macos")]
 pub mod scopes;
 pub mod session;
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, path = "windows/region_pick.rs")]
 pub mod region_pick;
+mod settings_model;
+#[cfg_attr(windows, path = "windows/settings_window.rs")]
 pub mod settings_window;
-#[cfg(target_os = "macos")]
 pub mod icons;
 pub mod symbol;
 pub mod telemetry;
-#[cfg(target_os = "macos")]
+#[cfg_attr(windows, path = "windows/text.rs")]
 pub mod text;
 pub mod theme;
 pub mod transient;
 pub mod typing;
-#[cfg(target_os = "macos")]
 pub mod view;
 pub mod welcome;
-#[cfg(target_os = "macos")]
 pub mod welcome_view;
 pub mod workspace;
-#[cfg(target_os = "macos")]
 pub use macos::open_editor_tab;
 pub use native::{
     composer_passes, front_restoring, restore_arranging, set_front_restoring, window_shown,
 };
 #[cfg(target_os = "macos")]
 pub use native::agent_chooser::Spec as ChooserSpec;
-#[cfg(target_os = "macos")]
 pub use native::{
     ExtensionAddMenuItem, ExtensionMenuItem, ExtensionMenuSection, ExtensionToolbarItem,
-    ExtensionToolbarMod, bring_forward, install_menus,
-    quit_blocker_window, set_extension_menus, set_quit_hook, show_in_tab_group,
+    ExtensionToolbarMod, install_menus,
 };
-pub(crate) use macos::open_settings;
-#[cfg(target_os = "macos")]
-pub use macos::{
-    Finish, Gate, OpenUrls, left_button_held, open_editor, run, run_gated, run_integrated,
-    run_with_device, smoke, tokens,
-};
-#[cfg(debug_assertions)]
-pub use macos::capture_app;
 #[cfg(target_os = "macos")]
 pub use native::{
-    AgentStatus, viewer_preference, set_viewer_preference, apply_tabs_mode, editor_window_tabbing, front_window_id,
-    live_window_ids, opens_in_place, project_menu_entries,
-    ADD, Command, ExportActivity, FlowchartRow, TaskStatus, Host, MenuEntry, SHAPES, accent_color, agent_menu_windows,
-    capture_agent_picker, check_palette_typing, check_view3d, document_subtitle, flush_typing, history_titles, native_color, popover_frame, request_close, resize_from_top,
-    send_menu_command, system_accent, viewer_slot, viewer_window, window_backdrop,
-    zoom_limit,
+    bring_forward, quit_blocker_window, set_extension_menus, set_quit_hook, show_in_tab_group,
+};
+pub(crate) use macos::open_settings;
+pub use macos::{
+    Finish, Gate, OpenUrls, left_button_held, open_editor, run, run_gated, run_integrated, smoke,
+    tokens,
+};
+#[cfg(target_os = "macos")]
+pub use macos::run_with_device;
+#[cfg(debug_assertions)]
+pub use macos::capture_app;
+pub use native::{
+    ADD, AgentStatus, Command, ExportActivity, Host, MenuEntry, SHAPES, TaskStatus, check_view3d,
+    document_subtitle, flush_typing, front_window_id, history_titles, live_window_ids,
+    opens_in_place, project_menu_entries, send_menu_command, system_accent, zoom_limit,
+};
+#[cfg(target_os = "macos")]
+pub use native::{
+    FlowchartRow, accent_color, agent_menu_windows, apply_tabs_mode, capture_agent_picker,
+    check_palette_typing, editor_window_tabbing, native_color, popover_frame, request_close,
+    resize_from_top, set_viewer_preference, viewer_preference, viewer_slot, viewer_window,
+    window_backdrop,
 };
 
 #[cfg(all(test, target_os = "macos"))]

@@ -11,8 +11,30 @@ pm-telemetry = { path = "../telemetry" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-[target.'cfg(target_os = "macos")'.dependencies]
 gpui = { package = "gpui-ce", path = "../../vendor/gpui-ce/crates/gpui", default-features = false, features = ["frame-capture"] }
+resvg = { version = "=0.48.1", default-features = false }
+raw-window-handle = "0.6"
+async-channel = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+unicode-segmentation = "1"
+[target.'cfg(windows)'.dependencies]
+gpui_windows = { package = "gpui_ce_windows", path = "../../vendor/gpui-ce/crates/gpui_windows" }
+pm-os = { path = "../os" }
+gpui_elements = { package = "gpui_ce_elements", path = "../../vendor/gpui-ce/crates/gpui_elements" }
+windows-registry = "0.6"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+[target.'cfg(target_os = "macos")'.dependencies]
 gpui_macos = { package = "gpui_ce_macos", path = "../../vendor/gpui-ce/crates/gpui_macos", features = ["frame-capture"] }
 metal = "0.33"
 foreign-types = "0.5"
@@ -21,12 +43,7 @@ objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 objc2-quartz-core = "0.3"
 block2 = "0.6"
-resvg = { version = "=0.48.1", default-features = false }
-raw-window-handle = "0.6"
-async-channel = "2"
 core-graphics = "0.24"
-image = { version = "0.25", default-features = false, features = ["png"] }
-unicode-segmentation = "1"
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-core-graphics = "0.3"
 gpui_macos = { package = "gpui_ce_macos", path = "../../vendor/gpui-ce/crates/gpui_macos", features = ["test-support"] }

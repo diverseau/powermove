@@ -128,6 +128,13 @@ pub fn field_ready() {
     }
 }
 
+/// The field the person opened has the keyboard. GPUI moves focus at once
+/// on Windows, so nothing was held for it.
+#[cfg(not(target_os = "macos"))]
+pub fn field_ready() {
+    EXPECTED.with(|e| e.set(None));
+}
+
 /// The wait ran out with keys still held: they were typed for a field that
 /// never came, so they go nowhere.
 #[cfg(target_os = "macos")]
