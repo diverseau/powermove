@@ -82,6 +82,15 @@ fn metal_format(format: SurfaceFormat) -> Result<(MTLPixelFormat, u32), BridgeOu
 }
 
 impl ExportedSurface {
+    /// As [`Self::create`]; the queue is for platforms whose surfaces are
+    /// read back through it (Windows).
+    pub fn create_on(
+        device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        request: &SurfaceRequest,
+    ) -> Result<Self, BridgeOutError> {
+        Self::create(device, request)
+    }
     /// Creates an IOSurface of the request's size and format and adopts it as
     /// a render-target texture on `device` (a Metal device).
     pub fn create(device: &wgpu::Device, request: &SurfaceRequest) -> Result<Self, BridgeOutError> {

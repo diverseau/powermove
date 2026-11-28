@@ -238,7 +238,20 @@ impl Drop for Annotation<'_> {
 struct DirectComposition {
     comp_device: IDCompositionDevice,
     comp_target: IDCompositionTarget,
+    /// GPUI's swap chain, on top of the window's content layers
+    /// (`crate::composition_layers`).
     comp_visual: IDCompositionVisual,
+    /// The tree's root: content layers, then GPUI's visual above them.
+    comp_root: IDCompositionVisual,
+    hwnd: HWND,
+    /// The tree's generation in `composition_layers`.
+    generation: u64,
+}
+
+impl Drop for DirectComposition {
+    fn drop(&mut self) {
+        crate::composition_layers::unregister(self.hwnd, self.generation);
+    }
 }
 
 impl DirectXRendererDevices {
@@ -1728,18 +1741,25 @@ impl DirectComposition {
         let comp_device = get_comp_device(dxgi_device)?;
         let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+        let comp_root = unsafe { comp_device.CreateVisual() }?;
+        unsafe { comp_root.AddVisual(&comp_visual, true, None)? };
+        let generation =
+            crate::composition_layers::register(hwnd, &comp_device, &comp_root, &comp_visual);
 
         Ok(Self {
             comp_device,
             comp_target,
             comp_visual,
+            comp_root,
+            hwnd,
+            generation,
         })
     }
 
     pub fn set_swap_chain(&self, swap_chain: &IDXGISwapChain1) -> Result<()> {
         unsafe {
             self.comp_visual.SetContent(swap_chain)?;
-            self.comp_target.SetRoot(&self.comp_visual)?;
+            self.comp_target.SetRoot(&self.comp_root)?;
             self.comp_device.Commit()?;
         }
         Ok(())

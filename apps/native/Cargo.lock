@@ -5463,6 +5463,7 @@ dependencies = [
  "pm-media",
  "pm-memory",
  "pm-model",
+ "pm-os",
  "pm-panel-studio3d",
  "pm-perf",
  "pm-promedia",
@@ -5480,6 +5481,7 @@ dependencies = [
  "tempfile",
  "wgpu",
  "wgpu-hal",
+ "windows 0.62.2",
 ]
 
 [[package]]

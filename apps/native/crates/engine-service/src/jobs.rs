@@ -572,12 +572,31 @@ fn disk_reserve() -> u64 {
 /// nearest existing ancestor: a PNG folder does not exist yet). This is the
 /// figure Finder shows: free space plus what macOS purges on demand.
 pub(crate) fn free_bytes(destination: &Path) -> Result<u64> {
-    use objc2_foundation::{NSNumber, NSString, NSURL};
     let volume = destination
         .ancestors()
         .find(|p| p.exists())
         .ok_or_else(|| anyhow::anyhow!("export destination has no existing folder"))?;
-    objc2::rc::autoreleasepool(|_| {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = volume.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut available = 0u64;
+        // SAFETY: a NUL-terminated path and an out parameter for the bytes
+        // available to this user (quotas included).
+        unsafe {
+            windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                windows::core::PCWSTR(wide.as_ptr()),
+                Some(&mut available),
+                None,
+                None,
+            )
+        }
+        .map_err(|e| anyhow::anyhow!("the destination volume does not report free space: {e}"))?;
+        return Ok(available);
+    }
+    #[cfg(target_os = "macos")]
+    crate::autoreleasepool(|| {
+        use objc2_foundation::{NSNumber, NSString, NSURL};
         let url = NSURL::fileURLWithPath(&NSString::from_str(&volume.to_string_lossy()));
         let mut value = None;
         // SAFETY: the key is a resource key; the value it returns is an NSNumber.
@@ -1060,6 +1079,58 @@ impl Drop for ExportHandle {
 /// A job ends when the app that started it is gone (a quit, a crash, a
 /// signal): it is reparented, and nothing would read what it renders. The
 /// quit's own teardown runs no drops, so it cannot stop a job itself.
+#[cfg(windows)]
+fn end_with_parent() {
+    use windows::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+                TH32CS_SNAPPROCESS,
+            },
+            Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        },
+    };
+    // The parent's id, from the process list (Windows keeps no parent link
+    // to read cheaply, and never reparents).
+    let me = std::process::id();
+    let parent = unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut parent = None;
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            if entry.th32ProcessID == me {
+                parent = Some(entry.th32ParentProcessID);
+                break;
+            }
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+        parent
+    };
+    // A handle held from now on: a reused id is never taken for the parent.
+    let Some(handle) = parent.and_then(|pid| unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }.ok())
+    else {
+        return;
+    };
+    let handle = handle.0 as isize;
+    let _ = std::thread::Builder::new()
+        .name("pm-job-parent".into())
+        .spawn(move || {
+            // SAFETY: the handle is this thread's, open for SYNCHRONIZE.
+            unsafe {
+                WaitForSingleObject(windows::Win32::Foundation::HANDLE(handle as _), INFINITE);
+            }
+            std::process::exit(0);
+        });
+}
+#[cfg(unix)]
 fn end_with_parent() {
     // SAFETY: getppid has no preconditions.
     let parent = unsafe { libc::getppid() };

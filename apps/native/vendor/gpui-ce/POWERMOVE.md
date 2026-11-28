@@ -31,6 +31,15 @@ ordinary deltas); `CursorStyle::Move` maps to `IDC_SIZEALL` (Split, Rotate and
 the zooms have no system cursor and show the arrow until they get their own);
 `examples/hello.rs` opens a window as a smoke test of the backend.
 
+P-LAYERS (Windows): a window's DirectComposition tree is a root container
+with GPUI's swap-chain visual on top, so an app can put its own visuals under
+the content, as a `CALayer` goes under the GPUI view's layer on macOS.
+`composition_layers::ContentLayer::below_content(hwnd)` inserts one; the app
+places and clips it in client pixels and presents to it with a swap chain of
+its own (the viewer's, from the engine's DirectX 12 device). A tree made again
+after a lost device has a new generation; layers of the old one report
+`is_current() == false`.
+
 ## Powermove patches (S2)
 
 Each modified source carries a Powermove notice. The native workspace uses direct

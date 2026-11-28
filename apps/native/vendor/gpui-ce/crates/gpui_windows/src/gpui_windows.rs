@@ -1,6 +1,7 @@
 #![cfg(target_os = "windows")]
 
 mod clipboard;
+pub mod composition_layers;
 mod destination_list;
 mod direct_manipulation;
 mod direct_write;

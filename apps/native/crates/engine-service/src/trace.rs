@@ -47,7 +47,27 @@ pub struct Trace {
     pub images_over: Option<(u64, u64)>,
 }
 pub fn now() -> f64 {
-    objc2_quartz_core::CACurrentMediaTime()
+    #[cfg(target_os = "macos")]
+    return objc2_quartz_core::CACurrentMediaTime();
+    // QueryPerformanceCounter: the clock of DXGI's present statistics and
+    // the compositor's frame times.
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Performance::{
+            QueryPerformanceCounter, QueryPerformanceFrequency,
+        };
+        static FREQUENCY: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        let frequency = *FREQUENCY.get_or_init(|| {
+            let mut f = 0i64;
+            // SAFETY: an out parameter.
+            let _ = unsafe { QueryPerformanceFrequency(&mut f) };
+            f.max(1) as f64
+        });
+        let mut counter = 0i64;
+        // SAFETY: an out parameter.
+        let _ = unsafe { QueryPerformanceCounter(&mut counter) };
+        counter as f64 / frequency
+    }
 }
 
 /// Where the viewer diagnostic trace goes, read once: `PM_ENGINE_TRACE`, or
@@ -57,7 +77,11 @@ pub fn now() -> f64 {
 pub fn path() -> Option<&'static std::ffi::OsStr> {
     static PATH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        std::env::var_os("PM_ENGINE_TRACE").or_else(|| {
+        let named = std::env::var_os("PM_ENGINE_TRACE");
+        #[cfg(not(target_os = "macos"))]
+        return named;
+        #[cfg(target_os = "macos")]
+        named.or_else(|| {
             let bundle = objc2_foundation::NSBundle::mainBundle().bundleIdentifier()?;
             if !bundle.to_string().starts_with("com.powermove.native.dev.") {
                 return None;
@@ -99,7 +123,10 @@ pub(crate) struct Recorder {
 }
 impl Recorder {
     pub fn open(path: std::ffi::OsString) -> anyhow::Result<Self> {
+        #[cfg(unix)]
         use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(windows)]
+        use pm_os::fs::OpenOptionsExt;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(true)

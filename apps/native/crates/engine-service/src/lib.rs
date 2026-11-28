@@ -1,5 +1,14 @@
 //! In-process native rendering. No Node, napi entrypoints, bridge or GPUI.
 //! Callers own below-slot placement and pump native layers on the main thread.
+/// Runs `f` in an autorelease pool on macOS (AppKit and Metal objects made
+/// on engine threads are released at its end); a plain call elsewhere.
+pub fn autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| f());
+    #[cfg(not(target_os = "macos"))]
+    f()
+}
+
 pub mod audio;
 pub mod clock;
 pub mod color;
@@ -10,7 +19,12 @@ mod font_warm;
 pub mod frame_codec;
 mod frame_inputs;
 pub mod jobs;
+#[cfg_attr(windows, path = "layers_windows.rs")]
 pub mod layers;
+#[cfg(windows)]
+mod present_windows;
+#[cfg(windows)]
+pub use present_windows::ViewerLayer;
 pub mod media;
 pub mod memory;
 pub mod policy;
@@ -61,7 +75,36 @@ use pm_protocol::{
 };
 pub use policy::{Crop, Moment, Output, Quality, Stamp};
 pub use frame_inputs::draws_studio;
-pub use render::{FrameSpec, Scene, metal_device};
+pub use render::{FrameSpec, Scene};
+#[cfg(target_os = "macos")]
+pub use render::metal_device;
+
+/// The shell's viewer layer: a `CAMetalLayer` on macOS, a composition layer
+/// under the window's content on Windows.
+#[cfg(target_os = "macos")]
+pub type Layer = metal::MetalLayer;
+#[cfg(windows)]
+pub type Layer = ViewerLayer;
+/// A layer's identity, for the pictures kept per presenter.
+pub(crate) fn layer_id(layer: &Layer) -> usize {
+    #[cfg(target_os = "macos")]
+    return foreign_types::ForeignType::as_ptr(layer) as usize;
+    #[cfg(windows)]
+    return layer.id();
+}
+/// A layer's drawable size in pixels.
+fn drawable_pixels(layer: &Layer) -> (u32, u32) {
+    #[cfg(target_os = "macos")]
+    {
+        let size = layer.drawable_size();
+        (
+            size.width.round().max(1.) as u32,
+            size.height.round().max(1.) as u32,
+        )
+    }
+    #[cfg(windows)]
+    layer.drawable_size()
+}
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex},
@@ -327,7 +370,7 @@ pub struct ViewerConfig {
     pub output: Output,
     /// Retained caller layer; configure_layer must have run on the main thread.
     /// None renders offscreen. The service never creates an NSWindow.
-    pub layer: Option<metal::MetalLayer>,
+    pub layer: Option<Layer>,
     pub rate: pm_time::Rate,
     pub end: Option<i64>,
     pub audio: bool,
@@ -385,8 +428,12 @@ impl Picture {
             return None;
         }
         let (width, height) = (surface.size.width as usize, surface.size.height as usize);
-        let row = surface.iosurface.bytes_per_row() as usize;
-        let bytes = surface.iosurface.read();
+        #[cfg(target_os = "macos")]
+        let shared = &surface.iosurface;
+        #[cfg(windows)]
+        let shared = &surface.shared;
+        let row = shared.bytes_per_row() as usize;
+        let bytes = shared.read();
         (width > 0 && height > 0 && row >= width * 8 && bytes.len() >= row * height).then(|| Self {
             stamp,
             time,
@@ -934,7 +981,7 @@ struct Shared {
     superseded: Arc<std::sync::atomic::AtomicU64>,
     interactive: jobs::Activity,
     /// The worker engine's current Metal device; a GPU loss replaces it.
-    device: Mutex<metal::Device>,
+    device: Mutex<render::DeviceHandle>,
     /// The viewer the Scopes panel analyzes, and where results go.
     scopes: Mutex<Option<(u64, ScopeTap)>>,
     disk: render_cache::DiskFrames,
@@ -1494,15 +1541,15 @@ impl Viewer {
         Ok(())
     }
     /// Retarget a settled raster without exposing its drawable until complete.
-    pub fn retarget(&self, layer: metal::MetalLayer, crop: Option<Crop>) -> Result<()> {
+    pub fn retarget(&self, layer: Layer, crop: Option<Crop>) -> Result<()> {
         self.edit(|v| {
             if let Some(old) = &v.config.layer {
-                v.retired_presenters.push(foreign_types::ForeignType::as_ptr(old) as usize);
+                v.retired_presenters.push(layer_id(old));
             }
-            let size = layer.drawable_size();
+            let (width, height) = drawable_pixels(&layer);
             v.config.output = Output {
-                width: size.width.round().max(1.) as u32,
-                height: size.height.round().max(1.) as u32,
+                width,
+                height,
                 crop,
                 ..v.config.output
             };
@@ -1749,8 +1796,26 @@ impl Viewer {
         Ok(())
     }
 
+    /// Main-thread only: change the shader policy (the swap chain's colour
+    /// space follows, `layers::mastering_space`).
+    #[cfg(windows)]
+    pub fn mastering(&self, mode: color::Mastering) -> Result<()> {
+        mode.params()?;
+        self.edit(|v| {
+            if let Some(layer) = &v.config.layer {
+                layers::mastering_space(layer, mode)?;
+            }
+            v.mastering = mode;
+            v.stamp.generation += 1;
+            v.stamp.sequence += 1;
+            bump_site(line!(), "");
+            v.dirty = true;
+            Ok(())
+        })
+    }
     /// Main-thread only: change the layer label and shader policy atomically.
     /// Use explicit mastering peaks; dynamic headroom never edits authored light.
+    #[cfg(target_os = "macos")]
     pub fn mastering(&self, main: objc2::MainThreadMarker, mode: color::Mastering) -> Result<()> {
         mode.params()?;
         self.edit(|v| {
@@ -1845,9 +1910,8 @@ pub struct EngineService {
 impl EngineService {
     /// Start off the UI thread: renderer/shader initialization may take time.
     pub fn start(gpu: pm_gpu::Gpu) -> Result<Self> {
-        let device = metal_device(&gpu);
         let engine = render::Engine::new(gpu)?;
-        Self::start_engine(device, engine)
+        Self::start_engine(engine.device_handle(), engine)
     }
     /// `shader_cache` is a folder kept across launches for translated shaders.
     pub fn start_with_fonts(
@@ -1855,7 +1919,6 @@ impl EngineService {
         fonts: pm_render::text::host::RenderFonts,
         shader_cache: Option<std::path::PathBuf>,
     ) -> Result<Self> {
-        let device = metal_device(&gpu);
         let layer_rasters = compat::LayerRasters::start(Some(fonts.clone()))?;
         // The first scene installs the pinned definitions it uses. Keep the
         // same shader cache for the viewer and its jobs (exports, cache fills).
@@ -1864,6 +1927,7 @@ impl EngineService {
         jobs::set_font_broker(Some(fonts.broker.clone()));
         let mut engine = render::Engine::without_definitions(gpu, shader_cache)?;
         engine.set_fonts(fonts);
+        let device = engine.device_handle();
         let mut service = Self::start_engine(device, engine)?;
         service.layer_rasters = Some(layer_rasters);
         Ok(service)
@@ -1891,7 +1955,7 @@ impl EngineService {
             ..self.shared.memory.lock().unwrap().clone()
         }
     }
-    fn start_engine(device: metal::Device, mut engine: render::Engine) -> Result<Self> {
+    fn start_engine(device: render::DeviceHandle, mut engine: render::Engine) -> Result<Self> {
         let (wake, wakes) = std::sync::mpsc::sync_channel(1);
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
@@ -2035,6 +2099,7 @@ impl EngineService {
     }
     /// The device viewer layers and popouts start with. On device renewal,
     /// the worker re-points layers it already draws into.
+    #[cfg(target_os = "macos")]
     pub fn metal_device(&self) -> metal::Device {
         self.shared.device.lock().unwrap().clone()
     }
@@ -2090,6 +2155,7 @@ impl EngineService {
             config.snapshot.revision == config.snapshot.document.revision(),
             "snapshot revision mismatch"
         );
+        #[cfg(target_os = "macos")]
         if let Some(layer) = &config.layer {
             use foreign_types::ForeignTypeRef;
             let attached: *mut objc2::runtime::AnyObject = unsafe {
@@ -2514,7 +2580,7 @@ struct Work {
     studio_view: studio::ViewCamera,
     camera_motion: bool,
     focus_group: Option<String>,
-    layer: Option<metal::MetalLayer>,
+    layer: Option<Layer>,
     overlays: OverlayGeometry,
     provider: Option<LockedOverlayProvider>,
     capture: bool,
@@ -2808,7 +2874,7 @@ fn supervise(engine: render::Engine, shared: Arc<Shared>, wakes: std::sync::mpsc
                 next.set_fonts(fonts.clone());
             }
             next.set_compat(compat.clone());
-            *shared.device.lock().unwrap() = next.metal().to_owned();
+            *shared.device.lock().unwrap() = next.device_handle();
             engine = Some(next);
         }
     }
@@ -2960,7 +3026,7 @@ fn run(mut engine: render::Engine, shared: Arc<Shared>, wakes: &std::sync::mpsc:
         // but the device's allocation is read after it, as before.
         let mut usage = engine.govern_memory();
         engine.poll();
-        usage.gpu_allocated_bytes = engine.metal().current_allocated_size();
+        usage.gpu_allocated_bytes = engine.allocated_bytes();
         project_gpu_peak = project_gpu_peak.max(usage.gpu_allocated_bytes);
         *shared.memory.lock().unwrap() = usage;
         pass.mark("memory");
@@ -3003,7 +3069,7 @@ fn run(mut engine: render::Engine, shared: Arc<Shared>, wakes: &std::sync::mpsc:
                     settling = None;
                     rebuilt_at = Some(std::time::Instant::now());
                     project_gpu_peak = 0;
-                    *shared.device.lock().unwrap() = engine.metal().to_owned();
+                    *shared.device.lock().unwrap() = engine.device_handle();
                     for (id, v) in state.views.iter_mut() {
                         v.status.device_losses += 1;
                         v.status.error = None;
@@ -3515,15 +3581,15 @@ fn run(mut engine: render::Engine, shared: Arc<Shared>, wakes: &std::sync::mpsc:
                 // Queues and encoders can retain their high-water storage
                 // even after the renderer's caches have emptied.
                 if last_view_closed || project_gpu_peak >= PROJECT_GPU_RENEWAL_BYTES
-                    || engine.metal().current_allocated_size() >= PROJECT_GPU_RENEWAL_BYTES
+                    || engine.allocated_bytes() >= PROJECT_GPU_RENEWAL_BYTES
                 {
-                    match objc2::rc::autoreleasepool(|_| {
+                    match crate::autoreleasepool(|| {
                         engine.rebuild().map(|next| engine = next)
                     }) {
                         Ok(()) => {
                             project_gpu_peak = 0;
                             let mut state = shared.state.lock().unwrap();
-                            *shared.device.lock().unwrap() = engine.metal().to_owned();
+                            *shared.device.lock().unwrap() = engine.device_handle();
                             for (id, view) in &mut state.views {
                                 view.stamp.sequence += 1;
                                 bump_site(line!(), "");
@@ -5036,7 +5102,7 @@ impl Headless {
     fn preview_inner(&mut self, scene: &Scene, spec: FrameSpec) -> Result<()> {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
-            let rendered = objc2::rc::autoreleasepool(|_| -> Result<()> {
+            let rendered = crate::autoreleasepool(|| -> Result<()> {
                 let Some(s) = self.engine.frame_settled(
                     scene,
                     spec,
@@ -5091,7 +5157,7 @@ impl Headless {
         self.engine.poll();
     }
     pub fn new() -> Result<Self> {
-        objc2::rc::autoreleasepool(|_| {
+        crate::autoreleasepool(|| {
             Ok(Self {
                 engine: render::Engine::new(pm_gpu::Gpu::new("pm-headless")?)?,
             })
@@ -5191,7 +5257,7 @@ impl Headless {
 /// request more fonts at any point. Pumping only between renders deadlocks.
 fn with_pump<T: Send>(work: impl FnOnce() -> T + Send, mut pump: impl FnMut()) -> T {
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| objc2::rc::autoreleasepool(|_| work()));
+        let worker = scope.spawn(|| crate::autoreleasepool(|| work()));
         while !worker.is_finished() {
             pump();
             std::thread::sleep(Duration::from_millis(1));
@@ -6124,7 +6190,7 @@ mod worker_tests {
     fn a_retired_viewers_layer_is_released() {
         let service =
             EngineService::start(pm_gpu::Gpu::new("layer-release-test").unwrap()).unwrap();
-        let weak = objc2::rc::autoreleasepool(|_| {
+        let weak = crate::autoreleasepool(|| {
             let layer = metal::MetalLayer::new();
             layer.set_device(&service.metal_device());
             layer.set_pixel_format(metal::MTLPixelFormat::RGBA16Float);
@@ -6153,7 +6219,7 @@ mod worker_tests {
             weak
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while objc2::rc::autoreleasepool(|_| weak.load().is_some()) {
+        while crate::autoreleasepool(|| weak.load().is_some()) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the retired viewer's layer is still alive"

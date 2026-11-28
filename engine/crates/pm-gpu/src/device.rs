@@ -29,6 +29,10 @@ pub struct Gpu {
     /// The DXGI adapter LUID on Windows, as `high:low` hex text.
     pub luid: Option<String>,
     pub limits: wgpu::Limits,
+    /// The instance the device's adapter came from, when this crate made it:
+    /// what a window surface for the device is made from (the Windows viewer
+    /// presents through one).
+    pub instance: Option<wgpu::Instance>,
 }
 
 /// Features the render graph needs on every device.
@@ -60,7 +64,9 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| DeviceError::Adapter(e.to_string()))?;
-        Self::from_adapter(&adapter, label)
+        let mut gpu = Self::from_adapter(&adapter, label)?;
+        gpu.instance = Some(instance);
+        Ok(gpu)
     }
 
     /// A device on a given adapter.
@@ -110,6 +116,7 @@ impl Gpu {
             registry_id,
             luid,
             limits,
+            instance: None,
         })
     }
 

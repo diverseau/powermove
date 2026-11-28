@@ -13,6 +13,10 @@
 
 pub mod display;
 mod noise;
+#[cfg(target_os = "macos")]
+pub mod surface;
+#[cfg(windows)]
+#[path = "surface_windows.rs"]
 pub mod surface;
 
 pub use noise::void_and_cluster;
@@ -34,6 +38,7 @@ pub enum BridgeOutError {
 
 /// A Metal device and queue on the high-performance adapter, for the
 /// interactive engine's viewer frames and for tests.
+#[cfg(target_os = "macos")]
 pub fn metal_device(
     label: &str,
 ) -> Result<(wgpu::Device, wgpu::Queue, wgpu::AdapterInfo), BridgeOutError> {

@@ -83,7 +83,7 @@ impl LayerRasters {
                         match rx.recv_timeout(RASTER_IDLE) {
                             Ok(job) => job,
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                                objc2::rc::autoreleasepool(|_| worker = None);
+                                crate::autoreleasepool(|| worker = None);
                                 pm_memory::pressure_relief();
                                 continue;
                             }
@@ -97,7 +97,7 @@ impl LayerRasters {
                     };
                     let (request, reply) = job;
                     // This thread's implicit pool is never drained.
-                    objc2::rc::autoreleasepool(|_| {
+                    crate::autoreleasepool(|| {
                         if worker.is_none() {
                             match pm_gpu::Gpu::new("pm-layer-rasters") {
                                 Ok(gpu) => {

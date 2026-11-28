@@ -376,7 +376,9 @@ fn run(
     mut budget: u64,
 ) {
     // Below the worker's frames, which a person watches land; above jobs.
+    // (Windows: the normal priority the thread starts at.)
     // SAFETY: affects only the calling thread.
+    #[cfg(target_vendor = "apple")]
     unsafe {
         libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INITIATED, 0);
     }
@@ -398,7 +400,7 @@ fn run(
             Ok(message) => message,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if !std::mem::replace(&mut idle, true) {
-                    objc2::rc::autoreleasepool(|_| {
+                    crate::autoreleasepool(|| {
                         renderer.release_idle_targets();
                         renderer.release_idle_media();
                         renderer.trim(0);
@@ -418,7 +420,7 @@ fn run(
         idle = false;
         match message {
             Message::Forget => {
-                objc2::rc::autoreleasepool(|_| renderer.release_project_memory());
+                crate::autoreleasepool(|| renderer.release_project_memory());
                 configure(&mut renderer, budget);
                 (document, fonts) = (None, None);
             }
@@ -427,7 +429,7 @@ fn run(
                 configure(&mut renderer, budget);
             }
             Message::Release => {
-                objc2::rc::autoreleasepool(|_| {
+                crate::autoreleasepool(|| {
                     renderer.release_idle_targets();
                     renderer.release_idle_media();
                     renderer.trim(0);
@@ -437,7 +439,7 @@ fn run(
                 // A release asked before this picture is not about it.
                 shared.abort.store(false, Ordering::Release);
                 let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    objc2::rc::autoreleasepool(|_| {
+                    crate::autoreleasepool(|| {
                         draw(
                             &mut renderer,
                             &mut document,

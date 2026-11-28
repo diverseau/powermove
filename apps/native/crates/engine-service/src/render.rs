@@ -3,6 +3,7 @@
 use crate::policy::{Moment, Output};
 use crate::trace::{Trace, now};
 use anyhow::{Result, anyhow, bail};
+#[cfg(target_os = "macos")]
 use foreign_types::ForeignTypeRef;
 use pm_gpu::{Gpu, Target, bridge_out::surface::ExportedSurface};
 use pm_protocol::snapshot::CompatNeed;
@@ -581,6 +582,7 @@ fn tone_id(tone: Option<pm_render::OutputTone>) -> u64 {
     format!("{tone:?}").hash(&mut hash);
     hash.finish()
 }
+#[cfg(target_os = "macos")]
 pub fn metal_device(gpu: &Gpu) -> metal::Device {
     // HAL owns +1; to_owned retains a separate +1 for metal 0.33 and GPUI.
     unsafe {
@@ -591,13 +593,47 @@ pub fn metal_device(gpu: &Gpu) -> metal::Device {
         .to_owned()
     }
 }
+/// A texture the present pass draws into when there is no drawable.
+#[cfg(target_os = "macos")]
+type OutputTexture = metal::Texture;
+#[cfg(windows)]
+type OutputTexture = wgpu::Texture;
+/// What a frame is shown in.
+#[cfg(target_os = "macos")]
+pub type Drawable = metal::MetalDrawable;
+#[cfg(windows)]
+pub type Drawable = crate::present_windows::Drawable;
+/// A frame's GPU work.
+#[cfg(target_os = "macos")]
+pub type Command = metal::CommandBuffer;
+#[cfg(windows)]
+pub type Command = crate::present_windows::Command;
+/// A frame's pixels read back.
+#[cfg(target_os = "macos")]
+pub type ReadbackBuffer = metal::Buffer;
+#[cfg(windows)]
+pub type ReadbackBuffer = crate::present_windows::Readback;
+
+/// The device a viewer's layer draws with: what a lost device's renewal
+/// hands the layers already drawn into.
+#[cfg(target_os = "macos")]
+pub type DeviceHandle = metal::Device;
+#[cfg(windows)]
+pub type DeviceHandle = wgpu::Device;
+
 pub struct Engine {
     pub mastering: crate::color::Mastering,
     gpu: Gpu,
     renderer: Renderer,
+    #[cfg(target_os = "macos")]
     metal: metal::Device,
+    #[cfg(target_os = "macos")]
     queue: metal::CommandQueue,
+    #[cfg(target_os = "macos")]
     pipeline: metal::RenderPipelineState,
+    /// The present pass (`viewer.wgsl`), as `pipeline` is on macOS.
+    #[cfg(windows)]
+    presenter: crate::present_windows::Presenter,
     pool: Vec<Arc<ExportedSurface>>,
     pub(crate) fonts: Option<pm_render::text::host::RenderFonts>,
     font_generation: Option<u64>,
@@ -620,9 +656,9 @@ pub struct Engine {
     /// How long a look at the media stands (a test holds it open).
     #[cfg(test)]
     pub(crate) media_look: Duration,
-    offscreen: Option<metal::Texture>,
+    offscreen: Option<OutputTexture>,
     /// A capture of an SDR view: the frame presented without the delivery clip.
-    capture_target: Option<metal::Texture>,
+    capture_target: Option<OutputTexture>,
     pub cache_enabled: bool,
     /// Document edition and the equivalent edition for setup-only reads.
     setup_edition: Option<(u64, u64)>,
@@ -781,15 +817,15 @@ pub struct Maintained {
 }
 
 pub struct Submission {
-    pub drawable: Option<metal::MetalDrawable>,
+    pub drawable: Option<Drawable>,
     pub trace: Arc<std::sync::Mutex<Trace>>,
-    pub command: metal::CommandBuffer,
+    pub command: Command,
     pub surface: Arc<ExportedSurface>,
-    pub readback: Option<metal::Buffer>,
+    pub readback: Option<ReadbackBuffer>,
     /// Tests: the presented picture of a capture whose readback skipped the
     /// presentation's SDR clip.
     #[cfg(test)]
-    pub presented: Option<metal::Buffer>,
+    pub presented: Option<ReadbackBuffer>,
     #[cfg(test)]
     pub before_completed: Option<crate::CompletionHook>,
     pub width: u32,
@@ -837,7 +873,10 @@ impl Engine {
                 + self.renderer.scene3d_resident().map_bytes
                 + settling.geometry,
             binding_bytes: self.renderer.binding_cache_bytes(),
+            #[cfg(target_os = "macos")]
             gpu_allocated_bytes: self.metal.current_allocated_size(),
+            #[cfg(windows)]
+            gpu_allocated_bytes: pm_gpu::device::allocated_bytes(&self.gpu.device).unwrap_or(0),
             scrub_extra_bytes: self.budgeted_extra,
             // Counted by the service across engine rebuilds.
             project_releases: 0,
@@ -859,7 +898,7 @@ impl Engine {
     }
 
     pub fn release_idle_memory(&mut self) {
-        objc2::rc::autoreleasepool(|_| self.release_idle_memory_inner());
+        crate::autoreleasepool(|| self.release_idle_memory_inner());
         crate::memory::pressure_relief();
     }
 
@@ -929,7 +968,7 @@ impl Engine {
 
     pub fn release_project_memory(&mut self) {
         self.renderer.release_kept_decoders();
-        objc2::rc::autoreleasepool(|_| self.release_project_memory_inner());
+        crate::autoreleasepool(|| self.release_project_memory_inner());
         crate::memory::pressure_relief();
     }
 
@@ -994,7 +1033,7 @@ impl Engine {
     /// cache, reports the usage to the broker, and returns that usage: the
     /// one sample of [`Self::memory_usage`] a loop pass takes.
     pub fn govern_memory(&mut self) -> crate::memory::CacheUsage {
-        objc2::rc::autoreleasepool(|_| self.govern_memory_inner())
+        crate::autoreleasepool(|| self.govern_memory_inner())
     }
 
     fn govern_memory_inner(&mut self) -> crate::memory::CacheUsage {
@@ -1209,13 +1248,28 @@ impl Engine {
     }
     /// Non-blocking: runs wgpu's completed callbacks, a device loss among them.
     pub fn poll(&self) {
-        objc2::rc::autoreleasepool(|_| {
+        crate::autoreleasepool(|| {
             let _ = self.gpu.device.poll(wgpu::PollType::Poll);
         });
     }
     pub fn lost(&self) -> bool {
         self.lost.load(std::sync::atomic::Ordering::Acquire)
     }
+    /// The engine's device, for the layers it draws into.
+    pub fn device_handle(&self) -> DeviceHandle {
+        #[cfg(target_os = "macos")]
+        return self.metal.to_owned();
+        #[cfg(windows)]
+        return self.gpu.device.clone();
+    }
+    /// What the device has allocated, in bytes.
+    pub fn allocated_bytes(&self) -> u64 {
+        #[cfg(target_os = "macos")]
+        return self.metal.current_allocated_size();
+        #[cfg(windows)]
+        return pm_gpu::device::allocated_bytes(&self.gpu.device).unwrap_or(0);
+    }
+    #[cfg(target_os = "macos")]
     pub fn metal(&self) -> &metal::DeviceRef {
         &self.metal
     }
@@ -1277,7 +1331,9 @@ impl Engine {
                     wgpu::Error::Internal { .. } => lose(&flag, &wake),
                 }
             }));
+        #[cfg(target_os = "macos")]
         let metal = metal_device(&gpu);
+        #[cfg(target_os = "macos")]
         let library = metal
             .new_library_with_source(
                 &format!(
@@ -1289,19 +1345,26 @@ impl Engine {
                 &metal::CompileOptions::new(),
             )
             .map_err(|s| anyhow!(s))?;
+        #[cfg(target_os = "macos")]
         let desc = metal::RenderPipelineDescriptor::new();
+        #[cfg(target_os = "macos")]
         let vertex = library
             .get_function("vs", None)
             .map_err(anyhow::Error::msg)?;
+        #[cfg(target_os = "macos")]
         let fragment = library
             .get_function("fs", None)
             .map_err(anyhow::Error::msg)?;
-        desc.set_vertex_function(Some(&vertex));
-        desc.set_fragment_function(Some(&fragment));
-        desc.color_attachments()
-            .object_at(0)
-            .unwrap()
-            .set_pixel_format(metal::MTLPixelFormat::RGBA16Float);
+        #[cfg(target_os = "macos")]
+        {
+            desc.set_vertex_function(Some(&vertex));
+            desc.set_fragment_function(Some(&fragment));
+            desc.color_attachments()
+                .object_at(0)
+                .unwrap()
+                .set_pixel_format(metal::MTLPixelFormat::RGBA16Float);
+        }
+        #[cfg(target_os = "macos")]
         let pipeline = metal
             .new_render_pipeline_state(&desc)
             .map_err(|s| anyhow!(s))?;
@@ -1352,6 +1415,7 @@ impl Engine {
             // Use the producer's actual queue. Metal tracks the shared source
             // texture between producer and consumer command buffers. No CPU
             // completion wait or cross-queue race is needed (§3.3 / N8).
+            #[cfg(target_os = "macos")]
             queue: unsafe {
                 let hal = gpu.queue.as_hal::<wgpu_hal::api::Metal>().unwrap();
                 metal::CommandQueueRef::from_ptr(
@@ -1361,9 +1425,13 @@ impl Engine {
             },
             fonts: None,
             font_generation: None,
+            #[cfg(windows)]
+            presenter: crate::present_windows::Presenter::new(&gpu.device),
             gpu,
             renderer,
+            #[cfg(target_os = "macos")]
             metal,
+            #[cfg(target_os = "macos")]
             pipeline,
             pool: Vec::with_capacity(4),
             cache: VecDeque::with_capacity(4),
@@ -2135,7 +2203,7 @@ impl Engine {
         &mut self,
         scene: &Scene,
         spec: FrameSpec,
-        layer: Option<&metal::MetalLayer>,
+        layer: Option<&crate::Layer>,
         overlays: &crate::OverlayGeometry,
         read: impl Into<Readback>,
         trace: Arc<std::sync::Mutex<Trace>>,
@@ -2145,13 +2213,13 @@ impl Engine {
         self.govern_memory();
         self.last_frame = Instant::now();
         self.idle_released = false;
-        objc2::rc::autoreleasepool(|_| self.encode_inner(scene, spec, layer, overlays, read, trace))
+        crate::autoreleasepool(|| self.encode_inner(scene, spec, layer, overlays, read, trace))
     }
     fn encode_inner(
         &mut self,
         scene: &Scene,
         spec: FrameSpec,
-        layer: Option<&metal::MetalLayer>,
+        layer: Option<&crate::Layer>,
         overlays: &crate::OverlayGeometry,
         read: Readback,
         trace: Arc<std::sync::Mutex<Trace>>,
@@ -2231,7 +2299,7 @@ impl Engine {
         // A settled picture handed over is shown by the frame of its key,
         // and stays its viewer's from then on.
         let viewer = layer.map_or(Presenter::Headless(scene.content), |layer| {
-            Presenter::Layer(layer.as_ptr() as usize)
+            Presenter::Layer(crate::layer_id(layer))
         });
         if !spec.exact
             && let Some(handed) = self.settled.take_if(|c| of(c) || whole_match(c))
@@ -2594,6 +2662,8 @@ impl Engine {
                 .get_or_insert_with(|| crate::scopes::Tap::new(self.gpu.device.clone()))
                 .frame(&self.gpu.device, &self.gpu.queue, &surface, config, frames);
         }
+        #[cfg(target_os = "macos")]
+        {
         let source = unsafe {
             let hal = surface.texture.as_hal::<wgpu_hal::api::Metal>().unwrap();
             metal::TextureRef::from_ptr(
@@ -2774,14 +2844,184 @@ impl Engine {
             stand_ins,
             compat_late,
         }))
+        }
+        #[cfg(windows)]
+        {
+        trace.lock().unwrap().drawable_asked = now();
+        let drawable = match layer {
+            Some(layer) => match layer.next_drawable(&self.gpu)? {
+                Some(d) => Some(d),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        trace.lock().unwrap().drawable_acquired = now();
+        // The drawable is what is shown, at its real size.
+        let output = match &drawable {
+            Some(d) => output.resized(d.width, d.height),
+            None => output,
+        };
+        let device = self.gpu.device.clone();
+        let output_texture = |width: u32, height: u32| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("viewer output"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        };
+        if drawable.is_none()
+            && self
+                .offscreen
+                .as_ref()
+                .is_none_or(|t| t.width() != output.width || t.height() != output.height)
+        {
+            self.offscreen = Some(output_texture(output.width, output.height));
+        }
+        let (destination, destination_view) = match &drawable {
+            Some(d) => (
+                d.texture()
+                    .ok_or_else(|| anyhow!("a drawable without its image"))?,
+                d.view.clone(),
+            ),
+            None => {
+                let t = self.offscreen.clone().unwrap();
+                let v = t.create_view(&wgpu::TextureViewDescriptor::default());
+                (t, v)
+            }
+        };
+        let mut params = overlays.params();
+        params.output = hdr
+            .map_or(self.mastering, |v| v.mastering(self.mastering))
+            .params()?;
+        params.range = match hdr {
+            Some(v) if params.output[0] != 3. => [v.mastering_peak / 203., 1.],
+            _ => [1., 0.],
+        };
+        // The swap chain is scRGB: a PQ or HLG master is drawn as its light
+        // (`layers::mastering_space`).
+        if params.output[0] == 1. || params.output[0] == 2. {
+            params.output[0] = 0.;
+        }
+        params.reduced = u32::from(size != Size::new(output.width, output.height));
+        params.whole = u32::from(whole);
+        params.drawable = [output.width as f32, output.height as f32];
+        params.canvas = match output.crop {
+            Some(c) => [
+                c.x as f32,
+                c.y as f32,
+                c.canvas_width as f32,
+                c.canvas_height as f32,
+            ],
+            None => [0., 0., output.width as f32, output.height as f32],
+        };
+        let unclipped_capture = capture && (params.output[0] == 3. || params.channels != 0);
+        if unclipped_capture
+            && self
+                .capture_target
+                .as_ref()
+                .is_none_or(|t| t.width() != output.width || t.height() != output.height)
+        {
+            self.capture_target = Some(output_texture(output.width, output.height));
+        }
+        let white = layer.map_or(1., |l| l.sdr_white());
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("viewer present"),
+            });
+        self.presenter.encode(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &mut encoder,
+            &surface.view,
+            &destination_view,
+            &params,
+            white,
+        );
+        let read_texture = |encoder: &mut wgpu::CommandEncoder, texture: &wgpu::Texture| {
+            crate::present_windows::Readback::encode(
+                &self.gpu.device,
+                encoder,
+                texture,
+                output.width,
+                output.height,
+            )
+        };
+        #[cfg(test)]
+        let mut presented = None;
+        let readback = if unclipped_capture {
+            let target = self.capture_target.clone().unwrap();
+            let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+            self.presenter.encode(
+                &self.gpu.device,
+                &self.gpu.queue,
+                &mut encoder,
+                &surface.view,
+                &view,
+                &crate::OverlayParams {
+                    output: if params.output[0] == 3. {
+                        [0.; 4]
+                    } else {
+                        params.output
+                    },
+                    channels: 0,
+                    ..params
+                },
+                1.,
+            );
+            #[cfg(test)]
+            {
+                presented = Some(read_texture(&mut encoder, &destination));
+            }
+            Some(read_texture(&mut encoder, &target))
+        } else if read != Readback::None {
+            Some(read_texture(&mut encoder, &destination))
+        } else {
+            None
+        };
+        let command = crate::present_windows::Command::new(
+            &self.gpu.device,
+            &self.gpu.queue,
+            encoder.finish(),
+        );
+        trace.lock().unwrap().encode_end = now();
+        Ok(Some(Submission {
+            drawable,
+            trace,
+            command,
+            surface,
+            readback,
+            #[cfg(test)]
+            presented,
+            #[cfg(test)]
+            before_completed: None,
+            width: output.width,
+            height: output.height,
+            failures,
+            stand_ins,
+            compat_late,
+        }))
+        }
     }
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn invalidate_submission(&self, submission: &mut Submission) {
         assert!(submission.drawable.is_none());
         // The queue records just one blit with an unretained reference.
         // Releasing its buffer before commit gives a real Invalid Resource
         // completion, without executing a faulting shader.
-        submission.command = objc2::rc::autoreleasepool(|_| {
+        submission.command = crate::autoreleasepool(|| {
             let command = self.queue.new_command_buffer_with_unretained_references();
             let buffer = self.metal.new_buffer(4096, metal::MTLResourceOptions::StorageModePrivate);
             let blit = command.new_blit_command_encoder();
@@ -2906,8 +3146,9 @@ impl Engine {
                 if self.pool.len() >= POOL_BOUND {
                     eprintln!("viewer surfaces past their bound ({})", self.pool_holders());
                 }
-                let s = Arc::new(ExportedSurface::create(
+                let s = Arc::new(ExportedSurface::create_on(
                     &self.gpu.device,
+                    &self.gpu.queue,
                     &SurfaceRequest {
                         size,
                         format: SurfaceFormat::Rgba16Float,
@@ -3099,7 +3340,7 @@ impl Engine {
         &mut self,
         scene: &Scene,
         spec: FrameSpec,
-        layer: Option<&metal::MetalLayer>,
+        layer: Option<&crate::Layer>,
         overlays: &crate::OverlayGeometry,
         capture: bool,
         trace: Arc<std::sync::Mutex<Trace>>,
@@ -3200,12 +3441,15 @@ pub fn picture_hash(width: u32, height: u32, bytes: &[u8]) -> u64 {
 impl Submission {
     pub fn pixels(&self) -> Vec<[f64; 3]> {
         let b = self.readback.as_ref().unwrap();
+        #[cfg(target_os = "macos")]
         let values = unsafe {
             std::slice::from_raw_parts(
                 b.contents().cast::<u16>(),
                 self.width as usize * self.height as usize * 4,
             )
         };
+        #[cfg(windows)]
+        let values = &b.halves(self.width, self.height)[..];
         values
             .chunks_exact(4)
             .map(|p| [p[0], p[1], p[2]].map(|v| half::f16::from_bits(v).to_f64()))
@@ -3215,12 +3459,17 @@ impl Submission {
     /// included) with its size: equal hashes are equal pictures.
     pub fn picture_hash(&self) -> u64 {
         let b = self.readback.as_ref().unwrap();
+        #[cfg(target_os = "macos")]
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 b.contents().cast::<u8>(),
                 self.width as usize * self.height as usize * 8,
             )
         };
+        #[cfg(windows)]
+        let halves = b.halves(self.width, self.height);
+        #[cfg(windows)]
+        let bytes: &[u8] = &halves.iter().flat_map(|h| h.to_ne_bytes()).collect::<Vec<_>>();
         picture_hash(self.width, self.height, bytes)
     }
     pub fn commit(&self) {
@@ -3232,8 +3481,50 @@ impl Submission {
         self.submit_notifying(due, None);
     }
     pub fn submit_notifying(&self, due: Option<f64>, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
-        objc2::rc::autoreleasepool(|_| self.submit_inner(due, wake));
+        crate::autoreleasepool(|| self.submit_inner(due, wake));
     }
+    #[cfg(windows)]
+    fn submit_inner(&self, due: Option<f64>, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
+        let t = self.trace.clone();
+        t.lock().unwrap().commit = now();
+        let index = self.command.commit();
+        t.lock().unwrap().scheduled = now();
+        let present = self.drawable.as_ref().and_then(|d| d.take()).map(|texture| {
+            t.lock().unwrap().present_requested = now();
+            (texture, due)
+        });
+        let shown = t.clone();
+        let displayed = wake.clone();
+        let done = t.clone();
+        let lease = self.surface.clone();
+        crate::present_windows::complete(crate::present_windows::Completion {
+            device: self.command.device.clone(),
+            queue: self.command.queue.clone(),
+            index,
+            present,
+            presented: Box::new(move |at| {
+                let mut t = shown.lock().unwrap();
+                t.display = Some(due.map_or(at, |due| due.max(at)));
+                t.display_callback = now();
+                drop(t);
+                if let Some(wake) = &displayed {
+                    wake();
+                }
+            }),
+            done: Box::new(move |ok| {
+                let _keep_until_complete = &lease;
+                let mut t = done.lock().unwrap();
+                t.completed = now();
+                t.gpu_done = t.completed;
+                t.gpu_ok = ok;
+                drop(t);
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            }),
+        });
+    }
+    #[cfg(target_os = "macos")]
     fn submit_inner(&self, due: Option<f64>, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
         if let Some(drawable) = &self.drawable {
             self.trace.lock().unwrap().present_requested = now();
@@ -3298,6 +3589,14 @@ impl Submission {
         self.trace.lock().unwrap().commit = now();
         self.command.commit();
     }
+    #[cfg(windows)]
+    pub fn complete(&self) -> Result<()> {
+        if !self.command.wait() {
+            bail!("the viewer's GPU work failed: the device was lost");
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
     pub fn complete(&self) -> Result<()> {
         self.command.wait_until_completed();
         if self.command.status() != metal::MTLCommandBufferStatus::Completed {
@@ -3312,6 +3611,7 @@ impl Drop for Engine {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn gpu_time(b: &metal::CommandBufferRef, start: bool) -> f64 {
     unsafe {
         use objc2::{msg_send, runtime::AnyObject};
@@ -6358,8 +6658,25 @@ fn keep_paused_decoders() -> bool {
     if std::env::var_os("PM_KEEP_PAUSED_DECODERS").is_some_and(|v| v == "0") {
         return false;
     }
-    let app = objc2_app_kit::NSRunningApplication::currentApplication();
-    app.isActive() && !app.isHidden()
+    #[cfg(target_os = "macos")]
+    {
+        let app = objc2_app_kit::NSRunningApplication::currentApplication();
+        app.isActive() && !app.isHidden()
+    }
+    // The window in front is one of this app's, and not minimized.
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+        };
+        // SAFETY: plain queries of the foreground window.
+        unsafe {
+            let front = GetForegroundWindow();
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(front, Some(&mut pid));
+            pid == std::process::id() && !IsIconic(front).as_bool()
+        }
+    }
 }
 
 #[cfg(all(test, feature = "kernel"))]
