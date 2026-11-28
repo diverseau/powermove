@@ -407,6 +407,7 @@ fn main() -> Result<()> {
         }
     }
     #[cfg(debug_assertions)]
+    #[cfg(target_os = "macos")]
     if args.first().is_some_and(|a| a == "--capture-settings-form") {
         let inputs = args
             .get(1)

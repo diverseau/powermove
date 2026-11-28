@@ -5175,6 +5175,54 @@ struct SurfaceWindow {
     chrome: Option<std::rc::Rc<pm_shell::settings_window::SettingsChrome>>,
 }
 impl SurfaceWindow {
+    /// Settings on Windows: the sidebar, then the page (the panel's surface)
+    /// with back and forward over its top band.
+    #[cfg(windows)]
+    fn settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let size = window.viewport_size();
+        let sidebar_w = pm_shell::settings_window::sidebar_width() as f32;
+        let (band, fill, can, body) = self.owner.update(cx, |v, cx| {
+            let (band, fill) = {
+                let t = &v.host.borrow().tokens;
+                (t.metrics.titlebar, t.colors.panel)
+            };
+            let rect = pm_shell::layout::Rect {
+                x: 0.,
+                y: 0.,
+                w: (f32::from(size.width) - sidebar_w).max(1.),
+                h: (f32::from(size.height) - band).max(1.),
+            };
+            let can = v.builtins.settings_history.can();
+            (band, fill, can, v.builtin_panel("settings", rect, window, cx))
+        });
+        let chrome = self.chrome.clone();
+        let sidebar = chrome.as_ref().map(|c| c.sidebar(window, cx));
+        let history = chrome.as_ref().map(|c| c.history_buttons(can, window));
+        div()
+            .size_full()
+            .flex()
+            .bg(rgb(fill))
+            .children(sidebar)
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .h(px(band))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .px(px(8.))
+                            .children(history),
+                    )
+                    .child(div().flex_1().min_h_0().relative().children(body)),
+            )
+            .into_any_element()
+    }
     /// A press on the popover's header: a drag begins once the pointer
     /// leaves the threshold (before that it is the header's own press).
     fn begin_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -5348,8 +5396,15 @@ impl Render for SurfaceWindow {
         let popover = self.panel == "agent";
         // Export is a sheet: no title bar band (its window fits its content).
         let sheet = self.panel == "export";
+        #[cfg(target_os = "macos")]
         if panel == "settings" {
             return div().into_any_element();
+        }
+        // Windows: the drawn sidebar beside the panel's page, under the
+        // window's own title bar.
+        #[cfg(windows)]
+        if panel == "settings" {
+            return self.settings_page(window, cx);
         }
         if popover || sheet {
             // A focused control that went away leaves nothing focused.

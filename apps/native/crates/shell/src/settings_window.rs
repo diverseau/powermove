@@ -24,6 +24,9 @@ use std::cell::{Cell, RefCell};
 
 pub use crate::settings_model::*;
 
+/// What Settings' GPUI view is known by: its `NSView`.
+pub type View = Retained<NSView>;
+
 /// A section row's highlight: its tile with an equal inset on all four
 /// sides. Rows stand `metrics.list_gap` apart, so two highlights (hover and
 /// selection) never touch.

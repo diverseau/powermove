@@ -2,6 +2,7 @@
 //! editor that opened it supplies the settings model for the AppKit form. Another
 //! editor asking for Settings takes the window over, so Project settings and
 //! notes reflect the project it was asked from.
+#[cfg_attr(windows, path = "settings_window/windows_form.rs")]
 pub(crate) mod form;
 
 use crate::session::Controller;
@@ -103,7 +104,7 @@ fn latest_searches(events: Vec<Event>) -> Vec<Event> {
 /// Frames the Settings window whose GPUI view is `view` (outside any update
 /// of that window) and sends what is done in its chrome to `owner`.
 pub(crate) fn install(
-    view: objc2::rc::Retained<objc2_app_kit::NSView>,
+    view: pm_shell::settings_window::View,
     owner: Entity<Controller>,
     cx: &mut App,
 ) -> Option<Rc<SettingsChrome>> {
@@ -153,7 +154,11 @@ pub(crate) fn install(
     let runtime = owner.update(cx, |v, cx| {
         v.builtins.settings_chrome = Some(chrome.clone());
         v.builtins.settings_history = History::default();
-        v.builtins.settings_form = Some(form::Form::new(chrome.page()));
+        // Windows: the page is the panel's GPUI surface, no AppKit form.
+        #[cfg(target_os = "macos")]
+        {
+            v.builtins.settings_form = Some(form::Form::new(chrome.page()));
+        }
         v.mount_settings_form(cx);
         v.builtins.runtime.clone()
     });
