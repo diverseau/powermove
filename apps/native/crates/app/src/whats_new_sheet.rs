@@ -11,11 +11,13 @@
 //! subtitle, inset hairline dividers) and the quiet footer (`Release Notes ↗`
 //! on the left, accent `Continue` push button on the right).
 
+#[cfg(target_os = "macos")]
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
     runtime::{AnyObject, NSObject, NSObjectProtocol},
 };
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSBackingStoreType,
@@ -26,11 +28,14 @@ use objc2_app_kit::{
     NSModalResponseOK, NSStringDrawing, NSStringDrawingOptions, NSStringNSExtendedStringDrawing,
     NSView, NSWindow, NSWindowStyleMask,
 };
+#[cfg(target_os = "macos")]
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString,
 };
+#[cfg(target_os = "macos")]
 use pm_design::{Colors, Ink, Scheme, Tokens};
 use pm_services::surface_backing::maintenance::Release;
+#[cfg(target_os = "macos")]
 use std::cell::RefCell;
 
 const SHEET_WIDTH: f64 = 456.;
@@ -45,6 +50,12 @@ const ICON_BOX: f64 = 26.;
 const ICON_GAP: f64 = 11.;
 const APP_TILE: f64 = 34.;
 const FOOTER_HEIGHT: f64 = 28.;
+
+#[cfg(windows)]
+#[path = "windows/whats_new.rs"]
+mod windows;
+#[cfg(windows)]
+pub use windows::present;
 
 const V2_HERO_JPEG: &[u8] = include_bytes!("../assets/whats-new-hero.jpg");
 
@@ -301,6 +312,7 @@ fn infer_symbol(title: &str, subtitle: &str) -> String {
     .to_owned()
 }
 
+#[cfg(target_os = "macos")]
 fn srgb(rgb: u32, alpha: f64) -> Retained<NSColor> {
     let r = ((rgb >> 16) & 0xff) as f64 / 255.;
     let g = ((rgb >> 8) & 0xff) as f64 / 255.;
@@ -308,6 +320,7 @@ fn srgb(rgb: u32, alpha: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, alpha)
 }
 
+#[cfg(target_os = "macos")]
 fn attributes(
     font: &NSFont,
     ink: &NSColor,
@@ -320,6 +333,7 @@ fn attributes(
     )
 }
 
+#[cfg(target_os = "macos")]
 fn wrapped_height(text: &str, font: &NSFont, width: f64) -> f64 {
     if text.is_empty() {
         return 0.;
@@ -337,6 +351,7 @@ fn wrapped_height(text: &str, font: &NSFont, width: f64) -> f64 {
     rect.size.height.ceil()
 }
 
+#[cfg(target_os = "macos")]
 fn line_width(text: &str, font: &NSFont) -> f64 {
     let attrs = attributes(font, &NSColor::labelColor());
     unsafe { NSString::from_str(text).sizeWithAttributes(Some(&attrs)) }
@@ -344,6 +359,7 @@ fn line_width(text: &str, font: &NSFont) -> f64 {
         .ceil()
 }
 
+#[cfg(target_os = "macos")]
 fn line_height(font: &NSFont) -> f64 {
     let attrs = attributes(font, &NSColor::labelColor());
     unsafe { NSString::from_str("Ag").sizeWithAttributes(Some(&attrs)) }
@@ -351,6 +367,7 @@ fn line_height(font: &NSFont) -> f64 {
         .ceil()
 }
 
+#[cfg(target_os = "macos")]
 fn draw_text(text: &str, font: &NSFont, ink: &NSColor, rect: NSRect) {
     if text.is_empty() {
         return;
@@ -368,6 +385,7 @@ fn draw_text(text: &str, font: &NSFont, ink: &NSColor, rect: NSRect) {
     }
 }
 
+#[cfg(target_os = "macos")]
 struct RowMetrics {
     y: f64,
     height: f64,
@@ -375,6 +393,7 @@ struct RowMetrics {
     sub_h: f64,
 }
 
+#[cfg(target_os = "macos")]
 struct SheetLayout {
     has_image: bool,
     header_y: f64,
@@ -387,6 +406,7 @@ struct SheetLayout {
     total_h: f64,
 }
 
+#[cfg(target_os = "macos")]
 struct Fonts {
     kicker: Retained<NSFont>,
     title_hero: Retained<NSFont>,
@@ -397,6 +417,7 @@ struct Fonts {
     row_sub: Retained<NSFont>,
 }
 
+#[cfg(target_os = "macos")]
 impl Fonts {
     fn new(t: &Tokens) -> Self {
         let ts = t.text_size;
@@ -420,6 +441,7 @@ impl Fonts {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn measure(content: &WhatsNewContent, fonts: &Fonts, has_image: bool) -> SheetLayout {
     let card_w = SHEET_WIDTH - 2. * SIDE_INSET;
     let copy_w = card_w - 2. * ROW_PAD_X - ICON_BOX - ICON_GAP;
@@ -479,6 +501,7 @@ fn measure(content: &WhatsNewContent, fonts: &Fonts, has_image: bool) -> SheetLa
     }
 }
 
+#[cfg(target_os = "macos")]
 struct CanvasState {
     content: WhatsNewContent,
     tokens: Tokens,
@@ -486,6 +509,7 @@ struct CanvasState {
     app_icon: Option<Retained<NSImage>>,
 }
 
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -715,11 +739,13 @@ define_class!(
     }
 );
 
+#[cfg(target_os = "macos")]
 struct TargetState {
     sheet: Retained<NSWindow>,
     releases_url: String,
 }
 
+#[cfg(target_os = "macos")]
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -747,16 +773,19 @@ define_class!(
     }
 );
 
+#[cfg(target_os = "macos")]
 struct ActiveSheet {
     _window: Retained<NSWindow>,
     _target: Retained<Target>,
 }
 
+#[cfg(target_os = "macos")]
 thread_local! {
     static ACTIVE: RefCell<Option<ActiveSheet>> = const { RefCell::new(None) };
 }
 
 /// Presents the native What's New sheet attached to `owner`.
+#[cfg(target_os = "macos")]
 pub fn present(owner: &NSWindow, content: WhatsNewContent, tokens: &Tokens) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;

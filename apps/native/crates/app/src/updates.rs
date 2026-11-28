@@ -13,13 +13,14 @@
 //! What's New reads its release notes from the development fixture
 //! `<profile>/update-feed.json` and never touches the network.
 use crate::alert::{Alert, Button};
+use crate::platform::{NSWindow, Retained};
 use gpui::*;
+#[cfg(target_os = "macos")]
 use objc2::{
-    Message, msg_send,
-    rc::Retained,
+    msg_send,
     runtime::{AnyClass, AnyObject, Bool},
 };
-use objc2_app_kit::NSWindow;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSBundle, NSString};
 use pm_services::{
     Result as ServiceResult, ServiceErrorCode,
@@ -68,6 +69,12 @@ fn fixture(profile: &Path) -> Option<PathBuf> {
 pub fn current_version() -> String {
     info_string("CFBundleShortVersionString").unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
 }
+/// Windows keeps no Info.plist: the crate's version stands.
+#[cfg(windows)]
+fn info_string(_key: &str) -> Option<String> {
+    None
+}
+#[cfg(target_os = "macos")]
 fn info_string(key: &str) -> Option<String> {
     NSBundle::mainBundle()
         .objectForInfoDictionaryKey(&NSString::from_str(key))
@@ -120,7 +127,11 @@ fn development_launch() -> bool {
 }
 
 /// Sparkle's standard controller, once loaded; main thread only.
+#[cfg(target_os = "macos")]
 struct Sparkle(Option<Retained<AnyObject>>);
+/// Windows has no updater yet: Check for Updates says so.
+#[cfg(windows)]
+struct Sparkle(Option<()>);
 impl Global for Sparkle {}
 
 /// Loads the bundled Sparkle and starts its updater (scheduled checks run as
@@ -133,6 +144,11 @@ fn start_sparkle(cx: &mut App) {
     let controller = sparkle_controller();
     cx.set_global(Sparkle(controller));
 }
+#[cfg(windows)]
+fn sparkle_controller() -> Option<()> {
+    None
+}
+#[cfg(target_os = "macos")]
 fn sparkle_controller() -> Option<Retained<AnyObject>> {
     let feed = info_string("SUFeedURL")?;
     let has_key = info_string("SUPublicEDKey").is_some_and(|k| !k.trim().is_empty());
@@ -174,9 +190,12 @@ pub fn check_now(_profile: PathBuf, window: Retained<NSWindow>, cx: &mut App) {
     start_sparkle(cx);
     match cx.try_global::<Sparkle>().and_then(|s| s.0.clone()) {
         // SAFETY: SPUStandardUpdaterController's IBAction; sender may be nil.
+        #[cfg(target_os = "macos")]
         Some(controller) => unsafe {
             let _: () = msg_send![&*controller, checkForUpdates: std::ptr::null::<AnyObject>()];
         },
+        #[cfg(windows)]
+        Some(()) => {}
         None => say(
             &window,
             "Couldn’t check for updates.",
@@ -231,6 +250,7 @@ pub fn after_launch(profile: PathBuf, window: Retained<NSWindow>, cx: &mut App) 
             };
             let current = current_version();
             let key = format!("{:p}", Retained::as_ptr(&window));
+
             let claim = cx
                 .default_global::<State>()
                 .whats_new

@@ -121,6 +121,94 @@ fn end_where(which: impl Fn(&Open) -> bool) -> bool {
     any
 }
 
+/// Ends a sheet shown with [`view`]; ending it twice is harmless.
+#[derive(Clone)]
+pub struct SheetEnd(async_channel::Sender<AlertAnswer>);
+impl SheetEnd {
+    pub fn end(&self) {
+        let tx = self.0.clone();
+        end_where(move |e| e.answer.same_channel(&tx));
+    }
+}
+
+/// Shows a view as a sheet on `parent`: `width` wide and as tall as
+/// `height` measures with the parent's text system; `build` makes the view,
+/// given the [`SheetEnd`] that closes it. Returns false (showing nothing)
+/// when `parent` already holds a sheet.
+pub fn view<V: Render + 'static>(
+    parent: &NativeWindow,
+    width: f32,
+    height: impl FnOnce(&Window) -> f32 + 'static,
+    build: impl FnOnce(SheetEnd, &mut Window, &mut Context<V>) -> V + 'static,
+) -> bool {
+    if attached(parent) {
+        return false;
+    }
+    let (tx, _) = async_channel::bounded(1);
+    let parent = *parent;
+    OPEN.with(|o| {
+        o.borrow_mut().push(Open {
+            parent: parent.hwnd(),
+            sheet: None,
+            answer: tx.clone(),
+        })
+    });
+    defer(move |cx| {
+        let opened = (|| {
+            let parent_handle = parent.handle()?;
+            let (frame, height) = parent_handle.update(cx, |_, w, _| (w.bounds(), height(w))).ok()?;
+            let end = SheetEnd(tx.clone());
+            cx.open_window(options(parent_handle, frame, width, height), move |window, cx| {
+                let close = end.clone();
+                window.on_window_should_close(cx, move |_, _| {
+                    let tx = close.0.clone();
+                    OPEN.with(|o| o.borrow_mut().retain(|e| !e.answer.same_channel(&tx)));
+                    true
+                });
+                cx.new(|cx| build(end, window, cx))
+            })
+            .ok()
+            .map(AnyWindowHandle::from)
+        })();
+        OPEN.with(|o| {
+            let mut o = o.borrow_mut();
+            match opened {
+                Some(handle) => {
+                    if let Some(entry) = o.iter_mut().find(|e| e.answer.same_channel(&tx)) {
+                        entry.sheet = Some(handle);
+                    }
+                }
+                None => o.retain(|e| !e.answer.same_channel(&tx)),
+            }
+        });
+    });
+    true
+}
+
+/// A sheet's window: owned by `parent` (so it holds it), centred under its
+/// toolbar, as a sheet drops from it.
+fn options(parent: AnyWindowHandle, frame: Bounds<Pixels>, width: f32, height: f32) -> WindowOptions {
+    let toolbar = crate::macos::tokens().metrics.toolbar;
+    let origin = point(
+        frame.origin.x + (frame.size.width - px(width)) / 2.,
+        frame.origin.y + px(toolbar),
+    );
+    WindowOptions {
+        parent: Some(parent),
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+            origin,
+            size(px(width), px(height)),
+        ))),
+        titlebar: None,
+        is_resizable: false,
+        is_minimizable: false,
+        is_movable: false,
+        focus: true,
+        show: true,
+        ..WindowOptions::new().kind(WindowKind::Dialog)
+    }
+}
+
 const WIDTH: f32 = 260.;
 const PAD: f32 = 20.;
 const ICON: f32 = 64.;
@@ -129,11 +217,17 @@ const GAP: f32 = 8.;
 
 /// The height a text takes in the alert's column, shaped as `window` shapes it.
 fn text_height(text: &str, size: f32, bold: bool, window: &Window) -> f32 {
+    let weight = if bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+    wrapped_height(text, size, weight, WIDTH - 2. * PAD, window)
+}
+/// The height `text` takes wrapped at `width` in the system font, lines
+/// 1.3 × `size` apart, shaped as `window` shapes it (a sheet's measure).
+pub fn wrapped_height(text: &str, size: f32, weight: FontWeight, width: f32, window: &Window) -> f32 {
     if text.is_empty() {
         return 0.;
     }
     let font = Font {
-        weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
+        weight,
         ..font(".SystemUIFont")
     };
     let run = TextRun {
@@ -148,7 +242,7 @@ fn text_height(text: &str, size: f32, bold: bool, window: &Window) -> f32 {
     let line = px(size * 1.3);
     window
         .text_system()
-        .shape_text(SharedString::from(text.to_owned()), px(size), &[run], Some(px(WIDTH - 2. * PAD)), None)
+        .shape_text(SharedString::from(text.to_owned()), px(size), &[run], Some(px(width)), None)
         .map(|shaped| f32::from(shaped.size(line).height))
         .unwrap_or(f32::from(line))
 }
@@ -189,26 +283,7 @@ fn open(
         + rows as f32 * BUTTON
         + (rows.saturating_sub(1)) as f32 * GAP
         + 16.;
-    // Centred under the editor's toolbar, as a sheet drops from it.
-    let origin = point(
-        frame.origin.x + (frame.size.width - px(WIDTH)) / 2.,
-        frame.origin.y + px(tokens.metrics.toolbar),
-    );
-    let options = WindowOptions {
-        parent: Some(parent_handle),
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            origin,
-            size(px(WIDTH), px(height)),
-        ))),
-        titlebar: None,
-        is_resizable: false,
-        is_minimizable: false,
-        is_movable: false,
-        focus: true,
-        show: true,
-        ..WindowOptions::new().kind(WindowKind::Dialog)
-    };
-    cx.open_window(options, move |window, cx| {
+    cx.open_window(options(parent_handle, frame, WIDTH, height), move |window, cx| {
         let field = spec.field.clone().map(|f| {
             let kind = if f.numeric {
                 crate::text::TextKind::FormNumber
