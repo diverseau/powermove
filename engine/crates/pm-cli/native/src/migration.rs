@@ -94,7 +94,7 @@ fn copy_tree(source: &Path, target: &Path) -> Result<()> {
             return Err(Error::invalid("Profile changed or contains a symlink"));
         }
     }
-    File::open(target)?.sync_all()?;
+    sync_path(target)?;
     Ok(())
 }
 pub fn dry_run(options: &Options) -> Result<Value> {
@@ -204,6 +204,25 @@ pub fn dry_run(options: &Options) -> Result<Value> {
         .open(scratch.join("cli-dry-run.json"))?;
     report.write_all(&serde_json::to_vec(&result).expect("report JSON"))?;
     report.sync_all()?;
-    File::open(&scratch)?.sync_all()?;
+    sync_path(&scratch)?;
     Ok(result)
+}
+
+/// Makes `path` (a file or a folder) durable: Windows flushes only a
+/// file opened for writing, and journals folder entries itself.
+fn sync_path(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    #[cfg(windows)]
+    {
+        if path.is_dir() {
+            return Ok(());
+        }
+        return match std::fs::OpenOptions::new().write(true).open(path) {
+            Ok(file) => file.sync_all(),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+            Err(e) => Err(e),
+        };
+    }
+    #[cfg(not(windows))]
+    std::fs::File::open(path)?.sync_all()
 }

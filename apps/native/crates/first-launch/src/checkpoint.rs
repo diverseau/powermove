@@ -5,7 +5,7 @@ use pm_native_migrate::snapshot::{BlobCopy, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -251,9 +251,9 @@ impl Checkpoint {
                 local_storage,
             };
             disk::atomic(&stage.join("checkpoint.json"), &cp)?;
-            File::open(&stage)?.sync_all()?;
+            pm_os::fs::sync_path(&stage)?;
             fs::rename(&stage, root)?;
-            File::open(root.parent().unwrap())?.sync_all()?;
+            pm_os::fs::sync_path(root.parent().unwrap())?;
             Ok(cp)
         })()
         // Leave failed captures intact. A retry archives them before starting.

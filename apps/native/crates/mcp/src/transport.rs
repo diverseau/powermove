@@ -189,7 +189,7 @@ fn recover_descriptor(file: &Path) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
-    std::fs::File::open(directory)?.sync_all()?;
+    pm_os::fs::sync_path(directory)?;
     std::fs::remove_file(file)?;
     Ok(())
 }
@@ -374,7 +374,7 @@ pub fn serve_stdio<T: ToolConnection>(
 }
 fn random_hex() -> Result<String> {
     let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    pm_os::random::fill(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 fn constant_eq(a: &str, b: &str) -> bool {

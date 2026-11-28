@@ -1560,9 +1560,9 @@ impl StoreKernel for DiskKernel {
         }
         let staged = self.root.join("next");
         fs::write(&staged, serde_json::to_vec(next).unwrap())?;
-        fs::File::open(&staged)?.sync_all()?;
+        pm_os::fs::sync_path(&staged)?;
         fs::rename(staged, self.root.join(format!("{}.json", id.as_str())))?;
-        fs::File::open(&self.root)?.sync_all()?;
+        pm_os::fs::sync_path(&self.root)?;
         Ok(())
     }
 }

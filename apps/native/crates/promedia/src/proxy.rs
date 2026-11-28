@@ -598,7 +598,7 @@ impl RenditionEncoder for SoftwareEncoder {
                     if !status.success() {
                         return Err(invalid("software encode failed"));
                     }
-                    File::open(&request.output)?.sync_all()?;
+                    pm_os::fs::sync_path(&request.output)?;
                     File::open(
                         request
                             .output

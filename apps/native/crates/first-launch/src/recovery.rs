@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use pm_os::fs::{MetadataExt, OpenOptionsExt};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     path::Path,
 };
 
@@ -114,7 +114,7 @@ pub fn restore_checkpoint(
         "restore destination appeared during copy"
     );
     publish_directory(&stage, &destination)?;
-    File::open(parent)?.sync_all()?;
+    pm_os::fs::sync_path(parent)?;
     Ok(restored)
 }
 

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
+    fs,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
@@ -1059,7 +1059,7 @@ pub fn fork(
         &dest.join("manifest.json"),
         &pretty(&Value::Object(rewritten)),
     )?;
-    File::open(&dest)?.sync_all()?;
+    pm_os::fs::sync_path(&dest)?;
     Ok(
         json!({"dir":dest,"forkId":fork_id,"files":tree.files.keys().collect::<Vec<_>>(),
         "forkedFrom":forked_from,

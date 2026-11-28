@@ -683,9 +683,8 @@ fn request_header_value(value: &str) -> bool {
 }
 /// A fresh id for one request (`aero-` and 32 random hex digits).
 fn request_id() -> String {
-    use std::io::Read;
     let mut bytes = [0u8; 16];
-    let random = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
+    let random = pm_os::random::fill(&mut bytes);
     if random.is_err() {
         // Never a repeat: the time and a counter stand in.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

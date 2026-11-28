@@ -65,7 +65,7 @@ pub(super) fn record_first(profile: &Path, bytes: u64) -> std::io::Result<()> {
     writeln!(receipt, "{bytes}")?;
     receipt.as_file().sync_all()?;
     receipt.persist(profile.join(RECEIPT))?;
-    fs::File::open(profile)?.sync_all()
+    pm_os::fs::sync_path(profile)
 }
 
 /// The receipt uses the same disk-block measurement as Settings › Storage.

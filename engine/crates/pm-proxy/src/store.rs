@@ -328,7 +328,7 @@ impl ProxyStore {
         tmp.flush()?;
         tmp.as_file().sync_all()?;
         tmp.persist(&info).map_err(|e| ProxyError::Io(e.error))?;
-        File::open(destination.parent().expect("parent"))?.sync_all()?;
+        sync_path(destination.parent().expect("parent"))?;
         Ok(StoredProxy {
             key,
             source_hash: source_hash.to_ascii_lowercase(),
@@ -483,4 +483,23 @@ mod cancel_tests {
         assert!(matches!(result, Err(ProxyError::Cancelled)));
         assert!(input.position() < 3 * 1024 * 1024);
     }
+}
+
+/// Makes `path` (a file or a folder) durable: Windows flushes only a
+/// file opened for writing, and journals folder entries itself.
+fn sync_path(path: impl AsRef<std::path::Path>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    #[cfg(windows)]
+    {
+        if path.is_dir() {
+            return Ok(());
+        }
+        return match std::fs::OpenOptions::new().write(true).open(path) {
+            Ok(file) => file.sync_all(),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+            Err(e) => Err(e),
+        };
+    }
+    #[cfg(not(windows))]
+    std::fs::File::open(path)?.sync_all()
 }

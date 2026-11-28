@@ -169,7 +169,7 @@ impl Snapshot {
                                 let retained = target.join("unreadable-partials").join(relative);
                                 fs::create_dir_all(retained.parent().unwrap())?;
                                 fs::rename(&out, &retained)?;
-                                File::open(retained.parent().unwrap())?.sync_all()?;
+                                pm_os::fs::sync_path(retained.parent().unwrap())?;
                             }
                             continue;
                         }
@@ -215,7 +215,7 @@ impl Snapshot {
                 blob_bytes_before,
             };
             atomic_json(&target.join("snapshot.json"), &inv)?;
-            File::open(&target)?.sync_all()?;
+            pm_os::fs::sync_path(&target)?;
             Ok(Self {
                 root: target.clone(),
                 inventory: inv,
@@ -629,7 +629,7 @@ pub(crate) fn copy_verified_length(source: &Path, destination: &Path, size: u64)
         ensure!(copied == size, "source length changed during copy");
         out.sync_all()?;
     } else {
-        File::open(destination)?.sync_all()?;
+        pm_os::fs::sync_path(destination)?;
     }
     ensure!(
         fs::metadata(destination)?.len() == size,
@@ -654,7 +654,7 @@ fn copy_snapshot_file(
             try_clone(source, destination)?,
             "clone-only snapshot requires filesystem cloning"
         );
-        File::open(destination)?.sync_all()?;
+        pm_os::fs::sync_path(destination)?;
         ensure!(
             fs::metadata(destination)?.len() == size,
             "clone length mismatch"
@@ -816,7 +816,7 @@ pub(crate) fn archive_attempt(path: &Path) -> Result<()> {
             continue;
         }
         fs::rename(path, target)?;
-        File::open(parent)?.sync_all()?;
+        pm_os::fs::sync_path(parent)?;
         return Ok(());
     }
     unreachable!()

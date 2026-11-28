@@ -5,7 +5,7 @@
 use pm_os::fs::OpenOptionsExt;
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -111,7 +111,7 @@ fn store(dir: &Path, name: &str, value: &impl serde::Serialize) -> Result<(), St
     file.flush().map_err(show)?;
     file.sync_all().map_err(show)?;
     fs::rename(pending, dir.join(name)).map_err(show)?;
-    File::open(dir).and_then(|dir| dir.sync_all()).map_err(show)
+    pm_os::fs::sync_path(dir).map_err(show)
 }
 
 fn show(error: impl std::fmt::Display) -> String {

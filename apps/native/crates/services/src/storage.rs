@@ -65,8 +65,8 @@ impl ServiceStorage {
             let mut marker = private_file(&root.join("pm-services-root"))?;
             marker.write_all(b"pm-services-v1\n")?;
             marker.sync_all()?;
-            File::open(root)?.sync_all()?;
-            File::open(root.parent().context("missing root parent")?)?.sync_all()?;
+            pm_os::fs::sync_path(root)?;
+            pm_os::fs::sync_path(root.parent().context("missing root parent")?)?;
         }
         let lock_path = root.join("writer.lock");
         reject_symlink(&lock_path)?;
@@ -92,8 +92,8 @@ impl ServiceStorage {
         let path = parent.join(digest(key.as_bytes()));
         reject_symlink(&path)?;
         fs::create_dir_all(&path)?;
-        File::open(&parent)?.sync_all()?;
-        File::open(&self.root)?.sync_all()?;
+        pm_os::fs::sync_path(&parent)?;
+        pm_os::fs::sync_path(&self.root)?;
         Ok(path)
     }
 
@@ -222,12 +222,12 @@ impl ServiceStorage {
         receipt.write_all(checksum.as_bytes())?;
         receipt.sync_all()?;
         // A published generation must never outlive its integrity receipt.
-        File::open(directory)?.sync_all()?;
+        pm_os::fs::sync_path(directory)?;
         let destination = directory.join(format!("{generation:020}.data"));
         // Hard-link is an atomic no-clobber publication. Keep the staging name as archive.
         fs::hard_link(&staging, &destination)?;
-        File::open(directory)?.sync_all()?;
-        File::open(directory.parent().context("missing parent")?)?.sync_all()?;
+        pm_os::fs::sync_path(directory)?;
+        pm_os::fs::sync_path(directory.parent().context("missing parent")?)?;
         Ok((generation, destination))
     }
 }

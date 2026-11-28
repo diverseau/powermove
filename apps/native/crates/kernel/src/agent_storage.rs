@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -145,7 +145,7 @@ impl AgentStorage {
         for id in removed.iter() {
             let (path, _) = slot(root, application, &format!("agentAttachment.{id}"))?;
             match fs::remove_file(&path) {
-                Ok(()) => File::open(path.parent().unwrap())?.sync_all()?,
+                Ok(()) => pm_os::fs::sync_path(path.parent().unwrap())?,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
@@ -228,8 +228,8 @@ fn ensure_parent(path: &Path) -> io::Result<()> {
         fs::create_dir_all(parent)?;
         // The first file's atomic write syncs its parent, also sync both
         // directory entries created beneath the already-open profile.
-        File::open(parent.parent().unwrap())?.sync_all()?;
-        File::open(parent.parent().unwrap().parent().unwrap())?.sync_all()?;
+        pm_os::fs::sync_path(parent.parent().unwrap())?;
+        pm_os::fs::sync_path(parent.parent().unwrap().parent().unwrap())?;
     }
     Ok(())
 }
@@ -583,7 +583,7 @@ impl crate::Kernel {
         if !backup.try_exists()? {
             if record_exists {
                 fs::hard_link(&record, &backup)?;
-                File::open(profile)?.sync_all()?;
+                pm_os::fs::sync_path(profile)?;
             } else {
                 atomic_write(
                     &backup,

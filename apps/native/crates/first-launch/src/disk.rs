@@ -126,7 +126,7 @@ pub fn bytes(path: &Path, value: &[u8]) -> Result<()> {
     f.sync_all()?;
     drop(f);
     fs::rename(tmp, path)?;
-    File::open(path.parent().context("missing parent")?)?.sync_all()?;
+    pm_os::fs::sync_path(path.parent().context("missing parent")?)?;
     Ok(())
 }
 #[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -324,7 +324,7 @@ pub fn archive(path: &Path) -> Result<PathBuf> {
             continue;
         }
         fs::rename(path, &archived)?;
-        File::open(parent)?.sync_all()?;
+        pm_os::fs::sync_path(parent)?;
         return Ok(archived);
     }
     unreachable!()

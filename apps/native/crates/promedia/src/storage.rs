@@ -67,6 +67,11 @@ pub(crate) fn no_links(path: &Path) -> io::Result<()> {
             return Err(invalid("parent traversal"));
         }
         prefix.push(part);
+        // A Windows drive or share prefix alone (`\\?\C:`) is no file to
+        // stat; its root follows.
+        if matches!(part, Component::Prefix(_)) {
+            continue;
+        }
         match fs::symlink_metadata(&prefix) {
             Ok(m) if m.file_type().is_symlink() => return Err(invalid("symlink storage path")),
             Ok(_) => {}
@@ -100,7 +105,7 @@ pub(crate) fn owned_root(path: &Path, marker: &str) -> io::Result<PathBuf> {
             .open(marker_path)?;
         f.write_all(b"powermove-native-v1\n")?;
         f.sync_all()?;
-        File::open(path)?.sync_all()?;
+        pm_os::fs::sync_path(path)?;
     }
     fs::canonicalize(path)
 }
@@ -122,9 +127,9 @@ pub(crate) fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     fs::hard_link(&partial, path)?;
-    File::open(parent)?.sync_all()?;
+    pm_os::fs::sync_path(parent)?;
     fs::remove_file(partial)?;
-    File::open(parent)?.sync_all()
+    pm_os::fs::sync_path(parent)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Usage {
@@ -275,9 +280,9 @@ impl Storage {
                     "archive verification failed; source retained",
                 ));
             }
-            File::open(&self.settings.archive)?.sync_all()?;
+            pm_os::fs::sync_path(&self.settings.archive)?;
             fs::remove_file(&source)?;
-            File::open(source.parent().expect("managed parent"))?.sync_all()?;
+            pm_os::fs::sync_path(source.parent().expect("managed parent"))?;
             return Ok(target);
         }
         Err(io::Error::other("archive namespace exhausted"))

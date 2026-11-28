@@ -9,7 +9,6 @@ use pm_store_host::{
     permission::{MethodPolicy, Permission},
 };
 use serde_json::{Value, json};
-use std::io::Read;
 use std::{
     collections::BTreeSet,
     path::Path,
@@ -254,8 +253,7 @@ impl EngineProxy for StoreRuntimeHost {
         if operation == "store.uuid" {
             self.admit(&*self.kernel, "storage.get")?;
             let mut bytes = [0u8; 16];
-            std::fs::File::open("/dev/urandom")
-                .and_then(|mut file| file.read_exact(&mut bytes))
+            pm_os::random::fill(&mut bytes)
                 .map_err(|_| Error::Host("Store entropy unavailable".into()))?;
             bytes[6] = (bytes[6] & 15) | 64;
             bytes[8] = (bytes[8] & 63) | 128;

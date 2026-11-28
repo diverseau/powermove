@@ -1632,10 +1632,7 @@ pub(crate) fn cancel_google(cx: &mut App) {
     }
 }
 fn random(bytes: &mut [u8]) -> bool {
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(bytes))
-        .is_ok()
+    pm_os::random::fill(bytes).is_ok()
 }
 /// A `powermove://auth` return link (entrypoints). Only a Google sign-in
 /// waiting for it takes it; anything else stays an Error Log line.

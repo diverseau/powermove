@@ -84,9 +84,9 @@ impl RenderJobHost for DiskHost {
         let target = dir.join(&r.id);
         let temp = dir.join(format!("{}.new", r.id));
         fs::write(&temp, serde_json::to_vec(r).unwrap()).map_err(io)?;
-        File::open(&temp).map_err(io)?.sync_all().map_err(io)?;
+        pm_os::fs::sync_path(&temp).map_err(io)?;
         fs::rename(temp, target).map_err(io)?;
-        File::open(dir).map_err(io)?.sync_all().map_err(io)
+        pm_os::fs::sync_path(dir).map_err(io)
     }
     fn begin(&mut self, r: &JobRecord) -> Result<(), HostError> {
         self.calls.push(format!("begin:{}", r.id));
@@ -149,10 +149,10 @@ impl RenderJobHost for DiskHost {
         } else {
             fs::hard_link(self.stage(&r.id), &target).map_err(io)?;
         }
-        File::open(&target).map_err(io)?.sync_all().map_err(io)?;
+        pm_os::fs::sync_path(&target).map_err(io)?;
         let meta = target.with_extension("json");
         fs::write(&meta, serde_json::to_vec(&receipt).unwrap()).map_err(io)?;
-        File::open(&meta).map_err(io)?.sync_all().map_err(io)?;
+        pm_os::fs::sync_path(&meta).map_err(io)?;
         File::open(self.root.join("cache"))
             .map_err(io)?
             .sync_all()

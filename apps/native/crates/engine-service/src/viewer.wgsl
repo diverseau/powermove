@@ -138,13 +138,15 @@ fn scaled(p: vec2<f32>, extent: vec2<f32>, o: vec4<f32>) -> vec4<f32> {
     // primaries conversion (macOS converts to its layer's Display P3 here).
     v = vec3<f32>(dec(v.r), dec(v.g), dec(v.b));
     for (var i = 0u; i < u.count; i++) {
-        let line = u.lines[i];
-        let a = line.ends.xy * u.canvas.zw - u.canvas.xy;
-        let b = line.ends.zw * u.canvas.zw - u.canvas.xy;
+        // Field by field: DXC's unoptimised (debug) build crashes copying a
+        // whole struct out of a uniform array at a dynamic index.
+        let ends = u.lines[i].ends;
+        let a = ends.xy * u.canvas.zw - u.canvas.xy;
+        let b = ends.zw * u.canvas.zw - u.canvas.xy;
         let ab = b - a;
         let t = clamp(dot(p.xy - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
         if (length(p.xy - (a + t * ab)) <= 1.0) {
-            let o = line.color;
+            let o = u.lines[i].color;
             let alpha = o.a + c.a * (1.0 - o.a);
             let mixed = o.rgb * o.a + v * c.a * (1.0 - o.a);
             let shown = mastering(select(vec3<f32>(0.0), mixed / alpha, alpha > 0.0), u.output);

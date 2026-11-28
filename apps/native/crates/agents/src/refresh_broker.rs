@@ -73,8 +73,7 @@ fn broker() -> Result<Arc<Broker>, String> {
         .clone()
 }
 fn getrandom(out: &mut [u8]) -> Result<(), String> {
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(out))
+    pm_os::random::fill(out)
         .map_err(|e| format!("No random source: {e}"))
 }
 

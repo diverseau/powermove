@@ -626,7 +626,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 /// app used `crypto.randomUUID()` for temp names and media revisions).
 pub(crate) fn random_uuid() -> String {
     let mut bytes = [0u8; 16];
-    let filled = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
+    let filled = pm_os::random::fill(&mut bytes);
     if filled.is_err() {
         // Not cryptographic; uniqueness only (temp names are also created
         // exclusively, and revisions only need to differ).
@@ -2229,7 +2229,7 @@ fn into_backups(displaced: &Path, copy: &Path, hash: &str) -> Option<PathBuf> {
                 // The copy made before the save is the app's own, and the
                 // file it was a copy of is here now.
                 let _ = fs::remove_file(copy);
-                let _ = File::open(folder).and_then(|f| f.sync_all());
+                let _ = pm_os::fs::sync_path(folder);
                 return Some(to);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -2550,7 +2550,7 @@ fn local_copy(staged: &Path, local: &Path, hash: &str) -> Result<PathBuf, Projec
     if !kept.is_file() {
         let writing = local.join(format!("{hash}.writing"));
         fs::copy(staged, &writing)
-            .and_then(|_| File::open(&writing)?.sync_all())
+            .and_then(|_| pm_os::fs::sync_path(&writing))
             .and_then(|()| fs::rename(&writing, &kept))
             .map_err(|e| {
                 let _ = fs::remove_file(&writing);

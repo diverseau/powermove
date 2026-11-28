@@ -493,7 +493,7 @@ impl FileArtifacts {
 }
 static STAGING: AtomicU64 = AtomicU64::new(1);
 fn sync_dir(path: &Path) -> Result<()> {
-    File::open(path)?.sync_all()?;
+    pm_os::fs::sync_path(path)?;
     Ok(())
 }
 impl ArtifactStore for FileArtifacts {

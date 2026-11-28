@@ -25,4 +25,9 @@ fn main() {
             );
         }
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // macOS gives the main thread 8 MB of stack; Windows reserves 1 MB
+        // unless the executable asks for more.
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
 }

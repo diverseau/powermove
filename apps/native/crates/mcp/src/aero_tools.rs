@@ -919,7 +919,7 @@ impl Tools {
         serde_json::to_writer(&mut file, plan).map_err(|e| Error::invalid(e.to_string()))?;
         file.as_file().sync_all()?;
         file.persist(&self.plan_path).map_err(|e| e.error)?;
-        fs::File::open(parent)?.sync_all()?;
+        pm_os::fs::sync_path(parent)?;
         Ok(())
     }
 
@@ -1195,7 +1195,7 @@ fn save_stage(path: &Path, stage: &Stage) -> Result<()> {
     .map_err(|e| Error::invalid(e.to_string()))?;
     file.as_file().sync_all()?;
     file.persist(path).map_err(|e| e.error)?;
-    fs::File::open(parent)?.sync_all()?;
+    pm_os::fs::sync_path(parent)?;
     Ok(())
 }
 

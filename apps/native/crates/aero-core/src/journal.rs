@@ -251,7 +251,7 @@ impl SessionFolder {
         file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(&temp, self.dir.join("checkpoint"))?;
-        File::open(&self.dir)?.sync_all()?;
+        pm_os::fs::sync_path(&self.dir)?;
         head.tail_bytes = 0;
         head.tail_records = 0;
         Ok(true)
@@ -285,7 +285,7 @@ impl SessionFolder {
         }
         // Published by this call or another: its directory entry is on disk
         // before the journal names it.
-        File::open(&images)?.sync_all()?;
+        pm_os::fs::sync_path(&images)?;
         Ok(name)
     }
 

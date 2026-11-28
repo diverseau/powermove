@@ -9,4 +9,5 @@ pub mod beneath;
 pub mod dirs;
 pub mod fs;
 pub mod process;
+pub mod random;
 pub mod volume;

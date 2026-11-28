@@ -78,7 +78,7 @@ pub mod grants {
         workspace: Option<PathBuf>,
     ) -> std::io::Result<Grant> {
         let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        pm_os::random::fill(&mut bytes)?;
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         table().lock().unwrap().insert(
             token.clone(),

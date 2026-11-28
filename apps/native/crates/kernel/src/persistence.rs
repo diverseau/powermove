@@ -60,7 +60,7 @@ fn atomic_write_with(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()
         f.sync_all()?;
         drop(f);
         fs::rename(&temp, path)?;
-        File::open(path.parent().unwrap())?.sync_all()
+        pm_os::fs::sync_path(path.parent().unwrap())
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
@@ -77,7 +77,7 @@ fn persist(dir: &Path, key: &str, value: Option<&Value>, format: DiskFormat) -> 
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
             };
-            File::open(dir)?.sync_all()
+            pm_os::fs::sync_path(dir)
         }
     }
 }
@@ -571,7 +571,7 @@ fn commit_settings(
             }
         }
         fs::rename(&stage, dir.join(SETTINGS_INTENT))?;
-        File::open(dir)?.sync_all()
+        pm_os::fs::sync_path(dir)
     })();
     if prepared.is_err() {
         let _ = clear_settings_stage(dir);
@@ -619,7 +619,7 @@ fn replay_settings(dir: &Path) -> io::Result<()> {
     // Renaming it back to the scratch name is one atomic retirement step.
     clear_settings_stage(dir)?;
     fs::rename(&intent, dir.join(SETTINGS_STAGE))?;
-    File::open(dir)?.sync_all()?;
+    pm_os::fs::sync_path(dir)?;
     clear_settings_stage(dir)
 }
 
@@ -713,7 +713,7 @@ fn replay_bundle(dir: &Path, format: DiskFormat) -> io::Result<()> {
         )?;
     }
     fs::remove_file(path)?;
-    File::open(dir)?.sync_all()
+    pm_os::fs::sync_path(dir)
 }
 
 #[cfg(test)]

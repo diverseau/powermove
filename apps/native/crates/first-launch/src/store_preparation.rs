@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     path::Path,
 };
 
@@ -183,8 +183,8 @@ pub fn prepare_store(
     // Unknown keys are retained in restore-inputs/plan; do not teach the kernel
     // unregistered schemas or flatten extension storage to make a test pass.
     disk::atomic(&stage.join("restore-store-complete.json"), &true)?;
-    File::open(&stage)?.sync_all()?;
+    pm_os::fs::sync_path(&stage)?;
     fs::rename(&stage, &destination)?;
-    File::open(destination.parent().unwrap())?.sync_all()?;
+    pm_os::fs::sync_path(destination.parent().unwrap())?;
     Ok(plan)
 }

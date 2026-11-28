@@ -19,7 +19,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -840,7 +840,7 @@ pub(crate) fn import_file(
         fs::create_dir_all(target.parent().unwrap())?;
         pm_os::fs::set_mode(&temp, 0o400)?;
         fs::rename(&temp, &target)?;
-        File::open(target.parent().unwrap())?.sync_all()?;
+        pm_os::fs::sync_path(target.parent().unwrap())?;
     }
     let record = KeyRecord {
         key: key.into(),

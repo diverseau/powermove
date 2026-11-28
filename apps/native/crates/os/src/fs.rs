@@ -645,3 +645,28 @@ pub fn handle_path(file: &File) -> Option<std::path::PathBuf> {
         Some(path.into())
     }
 }
+
+/// Makes `path` (a file or a folder) durable, as `File::open(path)?.sync_all()`
+/// does on Unix. Windows flushes only a file opened for writing (a read-only
+/// handle is refused), and NTFS journals a folder's entries itself (a folder
+/// cannot be opened as a file), so a folder is durable once its rename or
+/// creation returned.
+pub fn sync_path(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    #[cfg(windows)]
+    {
+        if path.is_dir() {
+            return Ok(());
+        }
+        match std::fs::OpenOptions::new().write(true).open(path) {
+            Ok(file) => file.sync_all(),
+            // A read-only file holds no writes of ours to flush.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::File::open(path)?.sync_all()
+    }
+}

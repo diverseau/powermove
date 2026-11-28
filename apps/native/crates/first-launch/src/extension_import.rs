@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -128,10 +128,10 @@ pub(crate) fn import_with_publisher(
                     disk::archive(&old)?;
                 }
                 fs::rename(&target, &old)?;
-                File::open(&active)?.sync_all()?;
+                pm_os::fs::sync_path(&active)?;
             }
             fs::rename(&stage, &target)?;
-            File::open(&active)?.sync_all()?;
+            pm_os::fs::sync_path(&active)?;
         }
         state.extension_receipts.insert(
             id,

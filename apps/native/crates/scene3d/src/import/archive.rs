@@ -249,7 +249,7 @@ impl Archive {
 }
 #[cfg(unix)]
 fn sync_directory(p: &Path) -> Result<()> {
-    std::fs::File::open(p).map_err(io)?.sync_all().map_err(io)
+    pm_os::fs::sync_path(p).map_err(io)
 }
 #[cfg(not(unix))]
 fn sync_directory(_: &Path) -> Result<()> {

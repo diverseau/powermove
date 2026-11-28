@@ -322,7 +322,7 @@ pub fn delta_media(config: &Config, mut hook: impl FnMut(Event) -> Result<()>) -
     let stamp = fs::read_to_string(pending.join("source-stamp")).ok();
     if retained {
         fs::rename(&pending, destination)?;
-        File::open(&deltas)?.sync_all()?;
+        pm_os::fs::sync_path(&deltas)?;
     }
     if moved {
         state.delta_base = Some(name);
