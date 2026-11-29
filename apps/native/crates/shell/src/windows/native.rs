@@ -694,9 +694,34 @@ impl Host {
             });
             return true;
         }
+        let field = crate::typing::expecting() || crate::text::has_field_focus(window);
+        let shift = keystroke.modifiers.shift;
+        let send = |name: &str| {
+            let _ = self.sender.try_send(Command { name: name.into(), args: vec![], token: None });
+        };
+        // Ctrl+Tab shows the next project tab, as in v1, when the window has
+        // tabs; else, like Ctrl+F6, it moves between panels (macOS's key
+        // monitor).
+        if matches!(chord.as_str(), "ctrl+tab" | "ctrl+shift+tab")
+            && crate::tabs_mode()
+            && crate::tab_group::group_of(self.window.hwnd()).len() > 1
+        {
+            crate::tab_group::step(self.window.hwnd(), if shift { -1 } else { 1 });
+            return true;
+        }
+        if matches!(chord.as_str(), "ctrl+f6" | "ctrl+shift+f6" | "ctrl+tab" | "ctrl+shift+tab") {
+            send(if shift { "shellPanelPrevious" } else { "shellPanelNext" });
+            return true;
+        }
+        // Tab moves the keyboard through the window and its toolbar; on the
+        // composition canvas it opens the composition flowchart instead.
+        let canvas_tab = chord == "tab" && self.composition_canvas_focused();
+        if matches!(chord.as_str(), "tab" | "shift+tab") && !field && !canvas_tab {
+            send(if shift { "shellFocusPrevious" } else { "shellFocusNext" });
+            return true;
+        }
         self.next_token += 1;
         let token = self.next_token;
-        let field = crate::typing::expecting() || crate::text::has_field_focus(window);
         let effects = self.resolver.submit(Key {
             token,
             chord,
