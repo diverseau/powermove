@@ -425,18 +425,25 @@ impl Render for PickerView {
             .enumerate()
             .map(|(i, &index)| self.choice_row(("picker-flyout", i), index, flyout_lit == Some(i), None, window, cx))
             .collect();
+        // Liquid Glass under each panel, as macOS 26 gives the palette.
+        let glass = crate::backdrop::GlassFrame::default();
+        let radius = t.radius.md + INSET / 2.;
         let panel_style = |d: Div| {
-            d.rounded(px(t.radius.md + INSET / 2.))
-                .bg(rgb(c.floating))
+            d.rounded(px(radius))
+                .bg(crate::backdrop::glass_fill(&t))
                 .border_1()
                 .border_color(crate::kit::ink(c.text, 0.12))
-                .shadow(vec![BoxShadow {
-                    color: crate::kit::ink(0, 0.25).into(),
-                    offset: point(px(0.), px(8.)),
-                    blur_radius: px(24.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+                .shadow(vec![
+                    BoxShadow {
+                        color: crate::kit::ink(0, 0.25).into(),
+                        offset: point(px(0.), px(8.)),
+                        blur_radius: px(24.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    },
+                    crate::backdrop::glass_rim(&t),
+                ])
+                .child(glass.mark(radius))
         };
         let panel = panel_style(div())
             .id("picker-panel")
@@ -515,5 +522,6 @@ impl Render for PickerView {
             .on_mouse_down(MouseButton::Right, cx.listener(|this, _, window, cx| this.finish(window, cx)))
             .child(panel)
             .children(flyout_panel)
+            .child(glass.apply(&t))
     }
 }

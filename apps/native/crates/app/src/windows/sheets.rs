@@ -918,7 +918,12 @@ impl Render for FormView {
         div()
             .track_focus(&self.focus)
             .size_full()
-            .bg(rgb(c.panel_secondary))
+            // The sheet's own colour washed over its Liquid Glass, as the
+            // menus lay theirs; solid under Reduce Transparency.
+            .bg(rgba(pm_design::with_alpha(
+                c.panel_secondary,
+                if t.accessibility.reduce_transparency { 1. } else { t.translucency.glass_menu },
+            )))
             .text_color(rgb(c.text))
             .font_family(".SystemUIFont")
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, _| {

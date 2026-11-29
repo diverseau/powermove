@@ -404,16 +404,19 @@ impl Tracking {
             .h(panel.size.height)
             .py(px(INSET))
             .rounded(px(t.radius.md + INSET / 2.))
-            .bg(rgb(c.floating))
+            .bg(crate::backdrop::glass_fill(t))
             .border_1()
             .border_color(crate::kit::ink(c.text, 0.12))
-            .shadow(vec![BoxShadow {
-                color: crate::kit::ink(0, 0.25).into(),
-                offset: point(px(0.), px(8.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .shadow(vec![
+                BoxShadow {
+                    color: crate::kit::ink(0, 0.25).into(),
+                    offset: point(px(0.), px(8.)),
+                    blur_radius: px(24.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                crate::backdrop::glass_rim(t),
+            ])
             .font_family(".SystemUIFont")
             // A click inside a panel never reaches the closing backdrop.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -426,6 +429,20 @@ impl Render for Tracking {
         let panels: Vec<AnyElement> = (0..self.panels.len())
             .map(|level| self.render_panel(level, window, cx))
             .collect();
+        // Liquid Glass under each panel, as a macOS 26 menu has.
+        let radius = self.tokens.radius.md + INSET / 2.;
+        let regions: Vec<_> = self
+            .panels
+            .iter()
+            .map(|p| crate::backdrop::Region {
+                x: f32::from(p.origin.x),
+                y: f32::from(p.origin.y),
+                w: f32::from(p.size.width),
+                h: f32::from(p.size.height),
+                radius,
+            })
+            .collect();
+        crate::backdrop::glass_regions(window, &self.tokens, &regions);
         div()
             .track_focus(&self.focus)
             .size_full()

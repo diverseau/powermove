@@ -159,6 +159,7 @@ pub fn view<V: Render + 'static>(
             let (frame, height) = parent_handle.update(cx, |_, w, _| (w.bounds(), height(w))).ok()?;
             let end = SheetEnd(tx.clone());
             cx.open_window(options(parent_handle, frame, width, height), move |window, cx| {
+                crate::backdrop::glass_window(window, &crate::macos::tokens());
                 let close = end.clone();
                 window.on_window_should_close(cx, move |_, _| {
                     let tx = close.0.clone();
@@ -205,6 +206,8 @@ fn options(parent: AnyWindowHandle, frame: Bounds<Pixels>, width: f32, height: f
         is_movable: false,
         focus: true,
         show: true,
+        // Clear, over the sheet's Liquid Glass (`backdrop::glass_window`).
+        windows_window_background: WindowsWindowBackground::Transparent,
         ..WindowOptions::new().kind(WindowKind::Dialog)
     }
 }
@@ -284,6 +287,7 @@ fn open(
         + (rows.saturating_sub(1)) as f32 * GAP
         + 16.;
     cx.open_window(options(parent_handle, frame, WIDTH, height), move |window, cx| {
+        crate::backdrop::glass_window(window, &tokens);
         let field = spec.field.clone().map(|f| {
             let kind = if f.numeric {
                 crate::text::TextKind::FormNumber
@@ -429,7 +433,6 @@ impl Render for AlertView {
             .px(px(PAD))
             .pt(px(PAD))
             .pb(px(16.))
-            .bg(rgb(c.floating))
             .text_color(rgb(c.text))
             .font_family(".SystemUIFont")
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
@@ -516,6 +519,6 @@ impl Render for AlertView {
                     .children(buttons),
             )
             .child(measure);
-        div().size_full().bg(rgb(c.floating)).child(column)
+        div().size_full().bg(crate::backdrop::glass_fill(&t)).child(column)
     }
 }
