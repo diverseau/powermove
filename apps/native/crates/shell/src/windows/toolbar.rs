@@ -677,9 +677,12 @@ fn drop_tab(d: &TabDrag, count: usize, windows: &[isize], window: &Window) {
         }
     }
     if d.torn(count) {
-        let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-        // SAFETY: writes the cursor's place to a local.
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
+        // Where the pointer let go, in screen pixels.
+        let scale = window.scale_factor();
+        let at = windows_sys::Win32::Foundation::POINT {
+            x: (screen.0 as f32 * scale) as i32,
+            y: (screen.1 as f32 * scale) as i32,
+        };
         crate::tab_group::detach(d.window, Some(at));
         return;
     }

@@ -1,4 +1,6 @@
 #![cfg_attr(test, recursion_limit = "256")]
+// A Windows program: no console window opens with it (`windows/console.rs`).
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 // Rust allocations use the system allocator. The bundle launches with
 // `MallocLargeCache=0` (Info.plist LSEnvironment, `packaging/package.py`), so
@@ -14,6 +16,9 @@
 extern crate pm_macos_compat as gpui_macos;
 
 mod action_toast;
+#[cfg(windows)]
+#[path = "windows/console.rs"]
+mod console;
 mod access;
 #[cfg(test)]
 #[path = "../../../vendor/gpui-ce/crates/gpui_macos/src/native_text_selection.rs"]
@@ -386,6 +391,8 @@ mod profile_guard_tests {
 }
 
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    console::share();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // First, before anything is opened: a development build never starts
     // without a profile of its own (`profile_refusal`).

@@ -8,6 +8,20 @@ static TABS_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 pub fn tabs_mode() -> bool {
     TABS_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
+/// Development builds: a review's Open Projects In (`--open tabs:on`),
+/// over the profile's setting.
+static REVIEW_TABS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub fn review_tabs() -> Option<bool> {
+    match REVIEW_TABS.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+pub fn set_review_tabs(tabs: bool) {
+    REVIEW_TABS.store(if tabs { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+    set_tabs_mode(tabs);
+}
 /// Sets the mode for the projects opened from now on.
 pub fn set_tabs_mode(tabs: bool) {
     TABS_MODE.store(tabs, std::sync::atomic::Ordering::Relaxed);

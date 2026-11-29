@@ -37,9 +37,13 @@ fn placement(hwnd: isize) -> Option<WINDOWPLACEMENT> {
 /// Puts `to` where `from` stands, `show` as how it then shows.
 fn place_like(to: isize, from: &WINDOWPLACEMENT, show: i32) {
     let mut p = *from;
-    p.showCmd = show as u32;
+    p.showCmd = quiet(show) as u32;
     // SAFETY: a placement read from another window of ours, for ours.
     unsafe { SetWindowPlacement(h(to), &p) };
+}
+/// In the background test mode nothing it shows takes the front.
+fn quiet(show: i32) -> i32 {
+    if gpui_windows::background() && show != SW_HIDE { SW_SHOWNOACTIVATE } else { show }
 }
 fn changed() {
     crate::native::defer(|cx| cx.refresh_windows());
@@ -107,7 +111,6 @@ pub fn select(hwnd: isize) {
     };
     if let Some(p) = placement(shown) {
         let show = if p.showCmd == SW_SHOWMAXIMIZED as u32 { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL };
-        let show = if gpui_windows::background() { SW_SHOWNOACTIVATE } else { show };
         place_like(hwnd, &p, show);
     } else {
         // SAFETY: shows a window of ours.
@@ -188,7 +191,7 @@ pub fn leave(hwnd: isize, show_self: bool) {
     }
     if show_self && !visible(hwnd) {
         // SAFETY: shows a window of ours.
-        unsafe { ShowWindow(h(hwnd), SW_SHOWNORMAL) };
+        unsafe { ShowWindow(h(hwnd), quiet(SW_SHOWNORMAL)) };
     }
     changed();
 }
@@ -218,7 +221,7 @@ pub fn detach(hwnd: isize, at: Option<POINT>) {
         place_like(hwnd, &p, SW_SHOWNORMAL);
     } else {
         // SAFETY: shows a window of ours.
-        unsafe { ShowWindow(h(hwnd), SW_SHOWNORMAL) };
+        unsafe { ShowWindow(h(hwnd), quiet(SW_SHOWNORMAL)) };
     }
     activate(hwnd);
     changed();

@@ -6,6 +6,11 @@ use pm_kernel::KernelHandle;
 
 /// Projects open in tabs only when Tabs is explicitly selected.
 pub(crate) fn setting(kernel: &KernelHandle) -> bool {
+    if cfg!(debug_assertions)
+        && let Some(tabs) = pm_shell::review_tabs()
+    {
+        return tabs;
+    }
     kernel
         .state()
         .settings

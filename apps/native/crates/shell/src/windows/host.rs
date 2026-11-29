@@ -501,6 +501,30 @@ pub(crate) fn review_pointer(name: &str, window: &mut Window, cx: &mut App) -> b
 /// into the app's window in front (top of the z-order), as GPUI input, so a
 /// review reaches a sheet's or a menu's keys without the real keyboard.
 fn review_keys(name: &str, cx: &mut App) {
+    let Some(front) = review_front(cx) else {
+        return;
+    };
+    let strokes: Vec<Keystroke> = if let Some(key) = name.strip_prefix("key:") {
+        Keystroke::parse(key).into_iter().collect()
+    } else {
+        name["type:".len()..]
+            .chars()
+            .map(|c| Keystroke {
+                modifiers: Modifiers::default(),
+                key: c.to_string(),
+                key_char: Some(c.to_string()),
+            })
+            .collect()
+    };
+    let _ = front.update(cx, |_, window, cx| {
+        for stroke in strokes {
+            window.dispatch_keystroke(stroke, cx);
+        }
+    });
+}
+/// The app's visible window in front (a sheet, a menu, the tab its group
+/// shows).
+fn review_front(cx: &mut App) -> Option<AnyWindowHandle> {
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM},
         UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible},
@@ -523,29 +547,9 @@ fn review_keys(name: &str, cx: &mut App) {
     let mut order: Vec<isize> = vec![];
     // SAFETY: a callback that only pushes into `order`.
     unsafe { EnumWindows(Some(collect), &mut order as *mut Vec<isize> as LPARAM) };
-    let Some(front) = order
+    order
         .iter()
         .find_map(|h| ours.iter().find(|(o, _)| o == h).map(|(_, w)| *w))
-    else {
-        return;
-    };
-    let strokes: Vec<Keystroke> = if let Some(key) = name.strip_prefix("key:") {
-        Keystroke::parse(key).into_iter().collect()
-    } else {
-        name["type:".len()..]
-            .chars()
-            .map(|c| Keystroke {
-                modifiers: Modifiers::default(),
-                key: c.to_lowercase().to_string(),
-                key_char: Some(c.to_string()),
-            })
-            .collect()
-    };
-    let _ = front.update(cx, |_, window, cx| {
-        for stroke in strokes {
-            window.dispatch_keystroke(stroke, cx);
-        }
-    });
 }
 fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &mut App) {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -563,10 +567,18 @@ fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &m
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(wait))
                     .await;
+                eprintln!("review: {name}");
                 wait = 3;
                 // `wait:N` spaces the next step N seconds out.
                 if let Some(seconds) = name.strip_prefix("wait:") {
                     wait = seconds.parse().unwrap_or(1);
+                    continue;
+                }
+                // `tabs:on` / `tabs:off`: projects opened from here open as
+                // tabs or windows (Settings › General › Open Projects In).
+                if let Some(mode) = name.strip_prefix("tabs:") {
+                    crate::set_review_tabs(mode == "on");
+                    wait = 1;
                     continue;
                 }
                 // Keys go to the app's window in front (a sheet, a menu).
@@ -577,7 +589,14 @@ fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &m
                 }
                 // Synthetic pointer input goes into the window as GPUI
                 // events (`review_pointer`).
-                if handle
+                // The window it opened in, or, hidden (a tab behind
+                // another), the window in front.
+                let shown = handle
+                    .update(cx, |_, w, _| native::NativeWindow::of(w).is_some_and(|n| n.is_visible()))
+                    .unwrap_or(false);
+                let target = if shown { Some(handle) } else { cx.update(review_front) };
+                if target
+                    .unwrap_or(handle)
                     .update(cx, |_, window, cx| review_pointer(name, window, cx))
                     .unwrap_or(false)
                 {
