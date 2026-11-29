@@ -589,12 +589,22 @@ fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &m
                 }
                 // Synthetic pointer input goes into the window as GPUI
                 // events (`review_pointer`).
-                // The window it opened in, or, hidden (a tab behind
-                // another), the window in front.
-                let shown = handle
-                    .update(cx, |_, w, _| native::NativeWindow::of(w).is_some_and(|n| n.is_visible()))
-                    .unwrap_or(false);
-                let target = if shown { Some(handle) } else { cx.update(review_front) };
+                // `regionPick`: a pick over the window, its answer logged.
+                if name == "regionPick" {
+                    let native = handle.update(cx, |_, w, _| native::NativeWindow::of(w)).ok().flatten();
+                    if let Some(native) = native {
+                        let rx = crate::region_pick::pick(&native);
+                        cx.spawn(async move |_| {
+                            eprintln!("review: region picked {:?}", rx.recv().await.ok().flatten());
+                        })
+                        .detach();
+                    }
+                    wait = 2;
+                    continue;
+                }
+                // Pointer steps go to the app's window in front, as a real
+                // pointer would (a menu, an overlay, the tab its group shows).
+                let target = cx.update(review_front);
                 if target
                     .unwrap_or(handle)
                     .update(cx, |_, window, cx| review_pointer(name, window, cx))
