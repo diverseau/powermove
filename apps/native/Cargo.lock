@@ -5766,6 +5766,7 @@ dependencies = [
  "blake3",
  "block2 0.6.2",
  "ed25519-dalek",
+ "embed-resource",
  "flate2",
  "foreign-types",
  "fs2",

@@ -191,6 +191,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(windows)'.build-dependencies]
+# The executable's manifest, icon and version details (build.rs).
+embed-resource = "3.0"
+
 # The exact pure composer-focus test also runs from the app workspace.
 [[test]]
 name = "composer_keyboard"
