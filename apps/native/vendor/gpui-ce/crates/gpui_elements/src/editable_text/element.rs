@@ -742,6 +742,18 @@ impl PrelayoutState {
                     .filter(|offset| offset.x > Pixels::ZERO);
                 let refresh_for_initial_scroll = initial_scroll.is_some();
 
+                // A sizing probe (min- or max-content, no width) can't align:
+                // the layout a definite pass aligned for this same text stays
+                // the one painted, or a right-aligned field flips between
+                // the two every frame.
+                if options.alignment_width.is_none()
+                    && options.text_align != TextAlign::Left
+                    && self.prev_layout_state.options.alignment_width.is_some()
+                    && self.storage_version == self.prev_layout_state.last_seen_storage_version
+                {
+                    return size;
+                }
+
                 let layout_data = EditableTextLayoutResult {
                     supports_multiline: self.supports_multiline,
                     accepts_input: self.accepts_input,
