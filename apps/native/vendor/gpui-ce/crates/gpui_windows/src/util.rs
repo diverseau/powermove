@@ -229,6 +229,7 @@ fn is_color_light(color: &Color) -> bool {
 pub fn background() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(debug_assertions) && std::env::var("PM_NATIVE_BACKGROUND").as_deref() == Ok("1")
+        (cfg!(debug_assertions) || cfg!(feature = "background-mode"))
+            && std::env::var("PM_NATIVE_BACKGROUND").as_deref() == Ok("1")
     })
 }
