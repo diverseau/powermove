@@ -66,6 +66,8 @@ bundled) or OpenAI's blossom from `app/assets/settings-agent-icons` (see its
 ## `windows/`
 
 Windows has no SF Symbols. Where macOS leaves a glyph to AppKit (Export's
-`square.and.arrow.up`, the pop-up chevrons, the sort arrows) Windows draws these
-instead, in `powermove/`'s grammar; macOS never reads them
-(`icons::system_stand_in`).
+`square.and.arrow.up`, the pop-up chevrons, the sort arrows, a menu's
+checkmark, the status circles and seals) Windows draws these instead, in
+`powermove/`'s grammar: 16 px, a 1.5 px round line, a filled symbol's mark
+cut out of it by a mask. Each file is the SF Symbol's name with dashes for
+dots; macOS never reads them (`icons::system_stand_in`).
