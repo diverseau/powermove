@@ -377,7 +377,7 @@ impl Render for WhatsNew {
                 .justify_center()
                 .rounded(px(t.metrics.control_radius))
                 .bg(rgb(c.accent))
-                .text_color(rgb(c.accent_text))
+                .text_color(rgb(c.selected_text))
                 .text_size(px(ts.sm))
                 .cursor_pointer()
                 .active(|s| s.opacity(0.85))

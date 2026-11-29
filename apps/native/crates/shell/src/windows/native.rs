@@ -578,7 +578,13 @@ impl Host {
         window: &mut gpui::Window,
         _cx: &mut gpui::App,
     ) -> bool {
+        crate::menu_bar::key_pressed();
         let chord = chord(keystroke);
+        // F10 opens the menu bar, as in every Windows app.
+        if chord == "f10" && !self.recording {
+            self.open_menu_bar(window);
+            return true;
+        }
         if self.recording {
             self.recording = false;
             let _ = self.sender.try_send(Command {
@@ -985,6 +991,20 @@ impl Host {
     }
     pub fn on_release(&self, _token: u64, _name: &str, _args: Vec<serde_json::Value>) -> bool {
         false
+    }
+    /// The menu bar (`crate::menu_bar`), hanging under the toolbar's
+    /// leading edge.
+    pub fn open_menu_bar(&self, window: &gpui::Window) {
+        let sender = self.sender.clone();
+        let send = std::rc::Rc::new(move |name: &str, args| {
+            let _ = sender.try_send(Command { name: name.into(), args, token: None });
+        });
+        let anchor = crate::popup_menu::Anchor::Point(gpui::point(
+            gpui::px(12.),
+            gpui::px(self.tokens.metrics.toolbar - 4.),
+        ));
+        let state = self.menu_state().unwrap_or_default();
+        crate::menu_bar::open(window.window_handle(), self.window.clone(), anchor, &state, send);
     }
     pub fn send_command(&self, name: &str, args: Vec<serde_json::Value>) {
         let _ = self.sender.try_send(Command {

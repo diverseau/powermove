@@ -278,7 +278,7 @@ impl PickerView {
                     .items_center()
                     .text_size(px(t.typography.label))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(if lit && flyout { c.accent_text } else { c.secondary }))
+                    .text_color(rgb(if lit && flyout { c.selected_text } else { c.secondary }))
                     .when(lit && flyout, |d| d.bg(rgb(c.accent)))
                     .child(div().flex_1().child(label))
                     .when(flyout, |d| {
@@ -286,7 +286,7 @@ impl PickerView {
                             "chevron.right",
                             t.typography.label,
                             crate::symbol::Weight::Semibold,
-                            if lit { c.accent_text } else { c.secondary },
+                            if lit { c.selected_text } else { c.secondary },
                             window,
                         ))
                         .on_mouse_move(cx.listener(move |this, _, _, cx| {
@@ -322,8 +322,8 @@ impl PickerView {
                 .child(choice.label.clone())
                 .into_any_element();
         }
-        let ink = if lit { c.accent_text } else { c.text };
-        let quiet = if lit { c.accent_text } else { c.secondary };
+        let ink = if lit { c.selected_text } else { c.text };
+        let quiet = if lit { c.selected_text } else { c.secondary };
         let label = choice.display_label(&self.picker.query);
         let detail = (!choice.detail.is_empty()).then(|| choice.detail.clone());
         let shortcut = self

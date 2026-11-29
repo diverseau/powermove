@@ -34,6 +34,16 @@ pub enum Anchor {
 
 type Choose = Box<dyn FnOnce(Option<usize>, &mut App)>;
 
+thread_local! {
+    /// Menus open now: their window takes the keys, but the window they
+    /// belong to still reads as active, as under a macOS menu.
+    static OPEN_MENUS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// Whether a menu is open.
+pub fn is_open() -> bool {
+    OPEN_MENUS.with(|o| o.get() > 0)
+}
+
 /// Opens `items` over `parent` at `anchor`; `choose` gets the chosen row's
 /// index, or `None` when the menu closes without a choice.
 pub fn show(
@@ -62,9 +72,10 @@ pub fn shortcut_label(chord: &str) -> String {
         return String::new();
     };
     let mut out: Vec<String> = Vec::new();
-    for m in ["ctrl", "cmd", "alt", "opt", "shift"] {
+    for m in ["win", "ctrl", "cmd", "alt", "opt", "shift"] {
         if modifiers.iter().any(|x| x.eq_ignore_ascii_case(m)) {
             let name = match m {
+                "win" => "Win",
                 "ctrl" | "cmd" => "Ctrl",
                 "alt" | "opt" => "Alt",
                 _ => "Shift",
@@ -79,6 +90,7 @@ pub fn shortcut_label(chord: &str) -> String {
         "delete" => "Del".to_owned(),
         "enter" => "Enter".to_owned(),
         "escape" => "Esc".to_owned(),
+        "minus" => "-".to_owned(),
         "space" => "Space".to_owned(),
         "left" => "←".to_owned(),
         "right" => "→".to_owned(),
@@ -176,6 +188,7 @@ fn open(
         ..Default::default()
     };
     cx.open_window(options, move |window, cx| {
+        OPEN_MENUS.with(|o| o.set(o.get() + 1));
         let origin = at - screen.origin;
         let view = cx.new(|cx| Tracking {
             focus: cx.focus_handle(),
@@ -218,6 +231,11 @@ struct Tracking {
     /// The menu, then each open submenu.
     panels: Vec<Panel>,
     choose: Option<Choose>,
+}
+impl Drop for Tracking {
+    fn drop(&mut self) {
+        OPEN_MENUS.with(|o| o.set(o.get().saturating_sub(1)));
+    }
 }
 impl Tracking {
     fn finish(&mut self, choice: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
@@ -343,7 +361,7 @@ impl Tracking {
             let ink = if !item.enabled {
                 c.muted
             } else if lit {
-                c.accent_text
+                c.selected_text
             } else {
                 c.text
             };
@@ -372,7 +390,7 @@ impl Tracking {
                 .children(shortcut.map(|s| {
                     div()
                         .pl(px(24.))
-                        .text_color(rgb(if lit { c.accent_text } else { c.secondary }))
+                        .text_color(rgb(if lit { c.selected_text } else { c.secondary }))
                         .child(s)
                 }))
                 .when(!item.children.is_empty(), |d| {

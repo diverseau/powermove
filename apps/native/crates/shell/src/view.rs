@@ -3192,6 +3192,17 @@ impl Render for Editor {
             scene.into_any_element()
         };
         let root = div().relative().size_full();
+        // Windows: a lone Alt opens the menu bar.
+        #[cfg(windows)]
+        let root = match self.host.clone() {
+            Some(host) => root.on_modifiers_changed(move |e, w, _| {
+                let m = &e.modifiers;
+                if crate::menu_bar::modifiers_changed(m.alt, m.control || m.shift || m.platform) {
+                    host.borrow().open_menu_bar(w);
+                }
+            }),
+            None => root,
+        };
         // Windows: what macOS draws in sublayers of the viewer's view (the
         // first-frame placeholder, the comp outline, the gizmo) is drawn
         // under the workspace, showing through the viewer's slot; the

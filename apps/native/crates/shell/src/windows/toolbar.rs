@@ -59,7 +59,9 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
         (h.tokens.clone(), h.chrome.clone())
     };
     let chrome = chrome.borrow();
-    let active = window.is_window_active();
+    // A menu open from the bar takes the keys, not the window's look.
+    let active =
+        window.is_window_active() || crate::popup_menu::is_open() || crate::picker_menu::is_open();
     let send: Send = {
         let host = host.clone();
         Rc::new(move |name: &str, args| host.borrow().send_command(name, args))
@@ -282,6 +284,21 @@ fn strip(t: &Tokens, chrome: &Chrome, active: bool, send: &Send, window: &Window
     row.into_any_element()
 }
 
+/// Liquid Glass on the bar: lifted by a soft shadow, its rim catching the
+/// light along the top.
+fn lift(t: &Tokens) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: rgba_of(0, 0.18).into(),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(4.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        crate::backdrop::glass_rim(t),
+    ]
+}
+
 /// A bordered item's capsule, its glass ground.
 fn capsule(t: &Tokens, id: impl Into<ElementId>) -> Stateful<Div> {
     let ink = pm_design::tab::ink(t.scheme);
@@ -295,6 +312,7 @@ fn capsule(t: &Tokens, id: impl Into<ElementId>) -> Stateful<Div> {
         .bg(rgba_of(ink, t.translucency.hover))
         .border(px(0.5))
         .border_color(rgba_of(ink, t.translucency.edge))
+        .shadow(lift(t))
 }
 
 /// A menu row of `label`, enabled.
@@ -448,6 +466,7 @@ fn export(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyEleme
         .gap(px(6.))
         .rounded(px(ITEM / 2.))
         .bg(rgb(t.colors.accent))
+        .shadow(lift(t))
         .hover_style(|s| s.opacity(0.9))
         .text_size(px(t.typography.label))
         .font_weight(FontWeight::MEDIUM)
