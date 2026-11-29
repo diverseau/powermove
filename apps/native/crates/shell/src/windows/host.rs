@@ -52,6 +52,7 @@ fn launch(
     let platform = gpui_windows::WindowsPlatform::new(false)?;
     let app = Application::with_platform(Rc::new(platform));
     let (urls_tx, urls_rx) = async_channel::unbounded::<Vec<String>>();
+    let launches = urls_tx.clone();
     app.on_open_urls(move |urls| {
         let _ = urls_tx.try_send(urls);
     });
@@ -68,12 +69,28 @@ fn launch(
         native::set_app(cx);
         native::watch_foreground();
         if let Some(open_urls) = open_urls {
+            let ready = ready.clone();
             cx.spawn(async move |cx| {
                 while let Ok(urls) = urls_rx.recv().await {
-                    cx.update(|cx| open_urls(urls, cx));
+                    cx.update(|cx| {
+                        // A launch with nothing to open (the shortcut clicked
+                        // again) brings the app forward, as reopening does.
+                        if urls.is_empty() {
+                            if ready.get() {
+                                reopen_editor(cx);
+                            }
+                        } else {
+                            open_urls(urls, cx);
+                        }
+                        cx.activate(true);
+                    });
                 }
             })
             .detach();
+            // What a second launch was given (`links::claim`) arrives here.
+            crate::links::listen(move |urls| {
+                let _ = launches.try_send(urls);
+            });
         }
         if let Some(factory) = factory {
             cx.set_global(integration::AppIntegration(factory));

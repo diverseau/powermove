@@ -1,7 +1,7 @@
 # Installs this Powermove folder for the current user (no administrator):
 # copies it to %LOCALAPPDATA%\Programs\Powermove, adds Powermove to the
 # Start menu and to Settings > Apps > Installed apps (with Uninstall.ps1 as
-# its uninstaller). Run it from the unpacked folder:
+# its uninstaller), and opens powermove:// links with it. Run it from the unpacked folder:
 #
 #   powershell -ExecutionPolicy Bypass -File Install.ps1
 param([switch]$Desktop)  # also a desktop shortcut
@@ -30,6 +30,16 @@ foreach ($place in $places) {
   $link.Description = "Powermove"
   $link.Save()
 }
+
+# powermove:// links (the browser's sign-in and billing returns) open the
+# app, which hands them to the Powermove already running.
+$scheme = "HKCU:\Software\Classes\powermove"
+New-Item -Force "$scheme\shell\open\command" | Out-Null
+Set-ItemProperty $scheme "(default)" "URL:Powermove"
+Set-ItemProperty $scheme "URL Protocol" ""
+New-Item -Force "$scheme\DefaultIcon" | Out-Null
+Set-ItemProperty "$scheme\DefaultIcon" "(default)" "$exe,0"
+Set-ItemProperty "$scheme\shell\open\command" "(default)" "`"$exe`" `"%1`""
 
 $version = (Get-Item $exe).VersionInfo.ProductVersion
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Powermove"

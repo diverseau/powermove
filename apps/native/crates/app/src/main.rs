@@ -487,6 +487,9 @@ fn main() -> Result<()> {
     let eval_host = args.iter().any(|a| a == "--listen");
     let mut eval_exports = None;
     let mut launch = None;
+    // Windows: `powermove://` links the browser opened this launch with.
+    #[cfg(windows)]
+    let mut links: Vec<String> = Vec::new();
     let mut agent_run = None;
     let mut profile = std::env::var_os("PM_NATIVE_PROFILE").map(PathBuf::from);
     let mut lane_flags: Vec<&'static str> = Vec::new();
@@ -517,6 +520,11 @@ fn main() -> Result<()> {
             let value = args.get(i).context("development overrides need a value")?;
             // SAFETY: single-threaded here; nothing has read the environment yet.
             unsafe { std::env::set_var(name, value) };
+        } else if cfg!(windows)
+            && args[i].to_string_lossy().to_ascii_lowercase().starts_with("powermove:")
+        {
+            #[cfg(windows)]
+            links.push(args[i].to_string_lossy().into_owned());
         } else if args[i].to_string_lossy().starts_with('-') {
             anyhow::bail!("Unknown argument: {}", args[i].to_string_lossy());
         } else {
@@ -594,6 +602,22 @@ fn main() -> Result<()> {
             "Open Powermove once to finish copying your library"
         );
         return mcp_services::headless(profile, exports, launch, false);
+    }
+    // Windows: a second launch on this profile (a link from the browser, a
+    // project from Explorer, the shortcut again) hands what it was given to
+    // the app already running and ends.
+    #[cfg(windows)]
+    {
+        let mut given = links.clone();
+        if let Some(file) = &launch
+            && let Ok(url) = url::Url::from_file_path(std::path::absolute(file).unwrap_or_default())
+        {
+            given.push(url.to_string());
+        }
+        if pm_shell::links::forward(&profile, &given) {
+            return Ok(());
+        }
+        pm_shell::links::serve(&profile, links);
     }
     std::fs::create_dir_all(&profile)?;
     transcription::install(&profile);

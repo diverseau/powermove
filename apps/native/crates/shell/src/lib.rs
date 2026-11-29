@@ -191,6 +191,9 @@ pub mod backdrop;
 #[path = "windows/glass.rs"]
 mod glass;
 #[cfg(windows)]
+#[path = "windows/links.rs"]
+pub mod links;
+#[cfg(windows)]
 #[path = "windows/transport.rs"]
 pub mod transport;
 #[cfg(windows)]
