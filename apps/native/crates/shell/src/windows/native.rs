@@ -983,11 +983,11 @@ impl Host {
             },
         );
     }
-    pub fn prompt_workspace_name(&self, _workspace: &str) {
-        not_yet("Save Workspace");
+    pub fn prompt_workspace_name(&self, workspace: &str) {
+        crate::workspace_sheet::save(&self.window, workspace, self.sender.clone());
     }
-    pub fn edit_workspace_definition(&self, _json: &str) {
-        not_yet("the workspace definition editor");
+    pub fn edit_workspace_definition(&self, json: &str) {
+        crate::workspace_sheet::define(&self.window, json, self.sender.clone());
     }
     pub fn on_release(&self, _token: u64, _name: &str, _args: Vec<serde_json::Value>) -> bool {
         false

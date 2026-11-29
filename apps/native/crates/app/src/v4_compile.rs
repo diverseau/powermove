@@ -586,7 +586,7 @@ fn compile(
     // family (text resolution falls back to the proportional face); the
     // editors fall back to Menlo, so code reads the same everywhere.
     if variant(node) == Some("code") {
-        sheet = sheet.font_family("Menlo");
+        sheet = sheet.font_family(if cfg!(windows) { pm_design::MONO_FONT } else { "Menlo" });
     }
     if node.id == 0 || node.parent == Some(0) {
         sheet = sheet.size_full();

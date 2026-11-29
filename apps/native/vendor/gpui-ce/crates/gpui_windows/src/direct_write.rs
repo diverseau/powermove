@@ -91,7 +91,7 @@ impl DirectWriteTextSystem {
             "Segoe UI",
             BitmapFallbackGlyphRasterizer::new(SharedDirectWriteRenderer(renderer.clone())),
         )
-        .with_fallback_families(["Lilex", "IBM Plex Sans", "Arial"]);
+        .with_fallback_families(["Lilex", "IBM Plex Sans", "Arial", "Segoe UI Symbol"]);
 
         Ok(Self { parley, renderer })
     }

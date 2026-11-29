@@ -156,6 +156,9 @@ pub mod toolbar;
 #[path = "windows/menu_bar.rs"]
 pub mod menu_bar;
 #[cfg(windows)]
+#[path = "windows/workspace_sheet.rs"]
+mod workspace_sheet;
+#[cfg(windows)]
 #[path = "windows/backdrop.rs"]
 pub mod backdrop;
 #[cfg(windows)]

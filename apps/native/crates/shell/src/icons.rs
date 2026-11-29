@@ -52,6 +52,7 @@ pub fn system_stand_in(name: &str) -> Option<Glyph> {
         "cube" => windows!("cube"),
         "repeat" => windows!("repeat"),
         "tray" => windows!("tray"),
+        "checkmark" => windows!("checkmark"),
         _ => return None,
     };
     Some(Glyph {

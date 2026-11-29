@@ -109,6 +109,11 @@ pub struct TextField {
     /// Whether the field had the keyboard at the last frame: losing it
     /// commits the edit.
     had_keyboard: bool,
+    /// The window the field was last drawn in, which its focus goes to.
+    shown_in: Option<AnyWindowHandle>,
+    /// Focus asked for before the field was first drawn (a sheet's field,
+    /// made while the window behind it is active), with its selection end.
+    pending_focus: Option<Option<usize>>,
     _subscriptions: Vec<Subscription>,
 }
 impl EventEmitter<TextEvent> for TextField {}
@@ -177,6 +182,8 @@ impl TextField {
             editing: value.into(),
             quiet: false,
             had_keyboard: false,
+            shown_in: None,
+            pending_focus: None,
             _subscriptions: subscriptions,
         }
     }
@@ -275,20 +282,24 @@ impl TextField {
         self.focus_on_next_frame(None, cx);
     }
     fn focus_on_next_frame(&mut self, select_to: Option<usize>, cx: &mut Context<Self>) {
+        // Not drawn yet: it takes the keyboard in its own window when it is.
+        let Some(window) = self.shown_in else {
+            self.pending_focus = Some(select_to);
+            cx.notify();
+            return;
+        };
         let focus = self.focus_handle(cx);
         let state = self.state.clone();
-        if let Some(window) = cx.active_window() {
-            let _ = window.update(cx, move |_, window, cx| {
-                window.focus(&focus, cx);
-                state.update(cx, |s, cx| match select_to {
-                    Some(end) => {
-                        s.move_to(0, cx);
-                        s.select_to(end, cx);
-                    }
-                    None => {}
-                });
+        let _ = window.update(cx, move |_, window, cx| {
+            window.focus(&focus, cx);
+            state.update(cx, |s, cx| match select_to {
+                Some(end) => {
+                    s.move_to(0, cx);
+                    s.select_to(end, cx);
+                }
+                None => {}
             });
-        }
+        });
         cx.notify();
     }
     pub fn blur(&mut self, cx: &mut Context<Self>) {
@@ -496,6 +507,16 @@ const MULTILINE_MOST: usize = 6;
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focus = self.focus_handle(cx);
+        self.shown_in = Some(window.window_handle());
+        if let Some(select_to) = self.pending_focus.take() {
+            window.focus(&focus, cx);
+            if let Some(end) = select_to {
+                self.state.update(cx, |s, cx| {
+                    s.move_to(0, cx);
+                    s.select_to(end, cx);
+                });
+            }
+        }
         let keyboard = focus.is_focused(window);
         if self.had_keyboard && !keyboard {
             // Leaving the field commits it (a canvas tells its host).

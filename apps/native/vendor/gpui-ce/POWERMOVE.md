@@ -32,7 +32,9 @@ the zooms have no system cursor and show the arrow until they get their own);
 `examples/hello.rs` opens a window as a smoke test of the backend;
 `resize` measures the window's frame again before sizing it (the offset
 taken at creation predates a dialog's frame, so a sheet fitting itself came
-out short).
+out short); the text system's fallback families add Segoe UI Symbol, which
+has the shapes and arrows (`▸`, `⌘`, `⇧`) the app's text uses and the other
+fallbacks lack.
 
 P-LAYERS (Windows): a window's DirectComposition tree is a root container
 with GPUI's swap-chain visual on top, so an app can put its own visuals under

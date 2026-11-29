@@ -827,8 +827,15 @@ impl Colors {
     }
 }
 pub const TEXT_FONT: &str = ".SystemUIFont";
+#[cfg(not(windows))]
 pub const DISPLAY_FONT: &str = "SF Pro Display";
+#[cfg(not(windows))]
 pub const MONO_FONT: &str = "SF Mono";
+/// Windows' own faces for SF Pro Display and SF Mono, which it lacks.
+#[cfg(windows)]
+pub const DISPLAY_FONT: &str = "Segoe UI Variable Display";
+#[cfg(windows)]
+pub const MONO_FONT: &str = "Consolas";
 
 /// A theme patch named a field pm-design does not have, or gave it an unusable value.
 #[derive(Clone, Debug, PartialEq, Eq)]

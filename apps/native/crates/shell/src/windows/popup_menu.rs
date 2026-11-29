@@ -96,6 +96,11 @@ pub fn shortcut_label(chord: &str) -> String {
         "right" => "→".to_owned(),
         "up" => "↑".to_owned(),
         "down" => "↓".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        "pageup" => "PgUp".to_owned(),
+        "pagedown" => "PgDn".to_owned(),
         k => k.to_uppercase(),
     };
     out.push(key);

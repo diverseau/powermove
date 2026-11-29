@@ -70,6 +70,9 @@ pub fn alert(parent: &NativeWindow, spec: AlertSpec) -> async_channel::Receiver<
     });
     defer(move |cx| {
         let opened = open(parent, spec, tx.clone(), cx);
+        if let Some(handle) = opened {
+            take_keys(handle, cx);
+        }
         OPEN.with(|o| {
             let mut o = o.borrow_mut();
             match opened {
@@ -171,6 +174,9 @@ pub fn view<V: Render + 'static>(
             .ok()
             .map(AnyWindowHandle::from)
         })();
+        if let Some(handle) = opened {
+            take_keys(handle, cx);
+        }
         OPEN.with(|o| {
             let mut o = o.borrow_mut();
             match opened {
@@ -184,6 +190,27 @@ pub fn view<V: Render + 'static>(
         });
     });
     true
+}
+
+/// The sheet takes the keyboard, as a sheet does: its window comes in
+/// front of the one it holds (whose menu, closing, may have handed it
+/// back), without GPUI's `activate`, whose synthetic Alt would read as the
+/// menu bar's.
+fn take_keys(handle: AnyWindowHandle, cx: &mut App) {
+    // Once it is on screen: a window not yet shown cannot come forward.
+    let _ = handle.update(cx, |_, window, _| {
+        window.on_next_frame(|window, _| {
+            let Some(native) = NativeWindow::of(window) else {
+                return;
+            };
+            let hwnd = native.hwnd() as *mut core::ffi::c_void;
+            // SAFETY: a live window of this thread; this app is in front.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(hwnd);
+            }
+        });
+    });
 }
 
 /// A sheet's window: owned by `parent` (so it holds it), centred under its
