@@ -32,7 +32,10 @@ pub enum Failure {
 impl Failure {
     pub fn informative(self) -> &'static str {
         match self {
-            Self::Permission => "Check its sharing and permissions in Finder.",
+            Self::Permission => pm_os::mac_or_pc!(
+                "Check its sharing and permissions in Finder.",
+                "Check its sharing and permissions in File Explorer.",
+            ),
             Self::InvalidData => "The file may be damaged.",
             Self::Unknown => "Try again. If it keeps happening, the Details below can help.",
         }
@@ -268,7 +271,8 @@ impl Model {
         let mut view = self.view();
         if self.gate == Gate::LowDisk {
             view.line = format!(
-                "Powermove needs {needed} free to copy your library, and this Mac has {available}. Nothing was deleted."
+                "Powermove needs {needed} free to copy your library, and {this} has {available}. Nothing was deleted.",
+                this = pm_os::THIS_COMPUTER,
             );
         }
         view
@@ -494,12 +498,12 @@ pub const PROXY_EXPORT_WARNING: &str =
     "This uses proxy-only media, so quality may be lower. Relink the originals for full quality.";
 pub const REPORT_SECTIONS: [(&str, &str); 8] = [
     ("Projects Without Undo History", "Open"),
-    ("Projects With Nothing Saved", "Show in Finder"),
+    ("Projects With Nothing Saved", pm_os::SHOW_IN_FILES),
     ("Waiting for Media", "Relink…"),
     ("Proxy-Only Media", "Relink…"),
     ("Media Not Reached", "Relink…"),
-    ("Kept Aside", "Show in Finder"),
-    ("Conflicts", "Show in Finder"),
+    ("Kept Aside", pm_os::SHOW_IN_FILES),
+    ("Conflicts", pm_os::SHOW_IN_FILES),
     ("Sign-Ins Not Copied", "Set Up…"),
 ];
 
@@ -556,7 +560,10 @@ impl Report {
     pub fn footer_actions(&self) -> Vec<Button> {
         vec![
             Button::new("copy_report", "Copy Report"),
-            Button::new("show_library", "Show Library in Finder"),
+            Button::new(
+                "show_library",
+                pm_os::mac_or_pc!("Show Library in Finder", "Show Library in File Explorer"),
+            ),
             Button::new("about_native_files", "About Going Back…"),
         ]
     }

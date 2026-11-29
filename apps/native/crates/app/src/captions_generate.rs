@@ -379,7 +379,7 @@ impl Controller {
             NativePiece::PopUpButton,
             offered.iter().map(|m| facts(&m.id)).collect(),
         );
-        field.description = Some("Runs on this Mac. Your audio is never uploaded.".into());
+        field.description = Some(pm_os::mac_or_pc!("Runs on this Mac. Your audio is never uploaded.", "Runs on this PC. Your audio is never uploaded.").into());
         let project = self
             .session
             .as_ref()

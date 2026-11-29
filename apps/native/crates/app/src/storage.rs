@@ -416,7 +416,7 @@ fn build_rows(
     rows.push(
         json!({"id":"storage.native.reveal","section":"storage","group":"Powermove",
         "label":"Folder","control":"action","action":"storage.reveal.native",
-        "actionLabel":"Show in Finder"}),
+        "actionLabel":pm_os::SHOW_IN_FILES}),
     );
     let Some(original) = &report.original else {
         return rows;
@@ -498,7 +498,7 @@ fn build_rows(
     rows.push(
         json!({"id":"storage.original.reveal","section":"storage","group":GROUP,
         "label":"Folder","control":"action","action":"storage.reveal.original",
-        "actionLabel":"Show in Finder"}),
+        "actionLabel":pm_os::SHOW_IN_FILES}),
     );
     rows
 }
@@ -517,9 +517,10 @@ fn recent_row(recent: &RecentWork) -> Value {
     if let Some(failure) = &recent.failure {
         detail.push_str(&match failure.low_disk {
             Some(l) => format!(
-                " The last try stopped: it needs {} free on this Mac, and there was {}.",
+                " The last try stopped: it needs {} free on {this}, and there was {}.",
                 bytes(l.needed),
-                bytes(l.available)
+                bytes(l.available),
+                this = pm_os::THIS_COMPUTER,
             ),
             None => format!(" The last try stopped: {}", failure.reason),
         });
@@ -859,7 +860,7 @@ mod tests {
             newer: true,
             failure: Some(pm_first_launch::later::Failure {
                 at_ms: 1,
-                reason: "There wasn’t enough free space on this Mac.".into(),
+                reason: pm_os::mac_or_pc!("There wasn’t enough free space on this Mac.", "There wasn’t enough free space on this PC.").into(),
                 low_disk: Some(pm_first_launch::later::LowDiskRecord {
                     needed: 8_000_000_000,
                     available: 6_000_000_000,
@@ -872,7 +873,10 @@ mod tests {
             stopped["detail"]
                 .as_str()
                 .unwrap()
-                .contains("it needs 8.0 GB free on this Mac, and there was 6.0 GB")
+                .contains(&format!(
+                    "it needs 8.0 GB free on {}, and there was 6.0 GB",
+                    pm_os::THIS_COMPUTER
+                ))
         );
         assert_eq!(stopped["disabled"], false);
         let asked = recent_row(&RecentWork {

@@ -3930,7 +3930,7 @@ impl Controller {
                                         crate::platform::reveal(&file);
                                         Ok(())
                                     } else if !crate::platform::open_document(&file) {
-                                        Err("No app on this Mac opens that file.")
+                                        Err(pm_os::mac_or_pc!("No app on this Mac opens that file.", "No app on this PC opens that file."))
                                     } else {
                                         Ok(())
                                     }
@@ -4035,7 +4035,7 @@ impl Controller {
                     );
                     let rx = Alert::new(
                         "Give the agent full access?",
-                        "It can run commands and edit files anywhere on this Mac without asking. Choose this only for work you trust.",
+                        pm_os::mac_or_pc!("It can run commands and edit files anywhere on this Mac without asking. Choose this only for work you trust.", "It can run commands and edit files anywhere on this PC without asking. Choose this only for work you trust."),
                         vec![
                             Button::new("Allow Full Access", true).default(),
                             Button::new("Cancel", false).cancel(),

@@ -282,13 +282,13 @@ pub fn prepare(
     healthy: bool,
 ) -> Result<Prepared, String> {
     if !pm_compat_runner::manifest::extension_id(id) {
-        return Err("That extension isn’t on this Mac.".into());
+        return Err(pm_os::mac_or_pc!("That extension isn’t on this Mac.", "That extension isn’t on this PC.").into());
     }
     let root = open_folder(profile, id)?;
     let inputs = read_folder(&root)?;
     // The Store's install marker is a dot file, so it isn't among the inputs.
     if has_store_marker(&root)? {
-        return Err("Only extensions made on this Mac can be published.".into());
+        return Err(pm_os::mac_or_pc!("Only extensions made on this Mac can be published.", "Only extensions made on this PC can be published.").into());
     }
     let me = http
         .call("GET", "/v1/me", None, true)

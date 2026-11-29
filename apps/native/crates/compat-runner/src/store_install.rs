@@ -368,7 +368,7 @@ pub fn archive(kernel: &dyn StoreAuthority, profile: &Path, id: &str) -> Result<
     }
     match archive_folder(&root, id) {
         Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(Error::Host("That extension isn’t on this Mac.".into())),
+        Ok(None) => Err(Error::Host(pm_os::mac_or_pc!("That extension isn’t on this Mac.", "That extension isn’t on this PC.").into())),
         Err(e) => Err(Error::Host(e.to_string())),
     }
 }

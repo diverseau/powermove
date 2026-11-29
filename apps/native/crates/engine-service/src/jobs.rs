@@ -134,8 +134,10 @@ pub(crate) fn fonts_uncompared_message(why: &str) -> String {
 }
 /// A job whose process cannot draw with the fonts it was asked to
 /// ([`ExportRequest::fonts`]), or whose fonts changed while it rendered.
-pub const FONTS_CHANGED: &str =
-    "Rendering stopped because the fonts on this Mac changed. Try again.";
+pub const FONTS_CHANGED: &str = pm_os::mac_or_pc!(
+    "Rendering stopped because the fonts on this Mac changed. Try again.",
+    "Rendering stopped because the fonts on this PC changed. Try again.",
+);
 /// A job whose fonts resolved some text to another face (another file,
 /// face, variation or synthesized style) than the app's do.
 pub const FACES_DIFFER: &str =

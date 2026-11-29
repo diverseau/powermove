@@ -488,7 +488,7 @@ impl Backend {
                 "detail":"Removes proxies, optimized media and renders the open project doesn’t use. Originals, attached proxies and this project’s media stay."}),
             json!({"id":"media.reveal","section":"media","group":"Storage",
                 "label":"Storage Folder","control":"action","action":"media.reveal",
-                "actionLabel":"Show in Finder"}),
+                "actionLabel":pm_os::SHOW_IN_FILES}),
         ]);
         rows.extend(protected_folders_row(&media["folders"]));
         Ok(rows)

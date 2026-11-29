@@ -106,7 +106,7 @@ pub fn record_failure(native: &Path, error: &anyhow::Error) -> Result<Failure> {
         available: l.available,
     });
     let reason = if low_disk.is_some() {
-        "There wasn’t enough free space on this Mac.".to_owned()
+        pm_os::mac_or_pc!("There wasn’t enough free space on this Mac.", "There wasn’t enough free space on this PC.").to_owned()
     } else if error
         .chain()
         .filter_map(|e| e.downcast_ref::<std::io::Error>())

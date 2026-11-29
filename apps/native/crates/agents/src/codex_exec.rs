@@ -165,7 +165,7 @@ impl Client {
             let progress = match kind.as_str() {
                 "command_execution" => Some("Working with project files and shell tools…"),
                 "web_search" => Some("Researching on the web…"),
-                "computer_use" => Some("Operating an application on this Mac…"),
+                "computer_use" => Some(pm_os::mac_or_pc!("Operating an application on this Mac…", "Operating an application on this PC…")),
                 "image_generation" => Some("Generating a visual deliverable…"),
                 "file_change" => Some("Preparing project files…"),
                 _ => None,

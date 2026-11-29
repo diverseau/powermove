@@ -346,7 +346,7 @@ pub fn project_menu_entries(current: &str, recent: &[(String, String)]) -> Vec<M
     items.extend([
         MenuEntry::separator(),
         MenuEntry::item("Rename Project…", "renameProject"),
-        MenuEntry::item("Show in Finder", "revealProject"),
+        MenuEntry::item(if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }, "revealProject"),
         MenuEntry::separator(),
         MenuEntry::item("Close Project", "closeProject"),
     ]);

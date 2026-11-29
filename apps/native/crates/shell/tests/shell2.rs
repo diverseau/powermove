@@ -474,7 +474,7 @@ fn the_project_menu_holds_every_project_job_and_names_recent_projects() {
         labels,
         [
             "Home", "Open…", "New Project", "New Window", "", "Recent", "Film 0", "Film 2",
-            "Film 3", "Film 4", "Film 5", "", "Rename Project…", "Show in Finder", "",
+            "Film 3", "Film 4", "Film 5", "", "Rename Project…", if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }, "",
             "Close Project",
         ]
     );

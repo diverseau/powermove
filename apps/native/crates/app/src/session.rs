@@ -1163,8 +1163,11 @@ fn saved_where(path: &std::path::Path) -> String {
         .parent()
         .and_then(std::path::Path::file_name)
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "your Mac".into());
-    format!("Saved “{file}” in {folder}. File ▸ Show in Finder shows it.")
+        .unwrap_or_else(|| pm_os::mac_or_pc!("your Mac", "your PC").into());
+    format!(
+        "Saved “{file}” in {folder}. File ▸ {} shows it.",
+        pm_os::SHOW_IN_FILES
+    )
 }
 #[cfg(test)]
 mod first_save_tests {
@@ -1185,7 +1188,13 @@ mod first_save_tests {
     #[test]
     fn a_save_to_a_chosen_place_says_where() {
         let note = super::saved_where(std::path::Path::new("/Users/someone/Movies/Paper.pmv"));
-        assert_eq!(note, "Saved “Paper.pmv” in Movies. File ▸ Show in Finder shows it.");
+        assert_eq!(
+            note,
+            format!(
+                "Saved “Paper.pmv” in Movies. File ▸ {} shows it.",
+                pm_os::SHOW_IN_FILES
+            )
+        );
     }
 }
 /// A background project has a question: the editor in front says so once.

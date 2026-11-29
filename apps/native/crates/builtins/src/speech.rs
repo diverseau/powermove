@@ -244,8 +244,8 @@ pub(crate) fn rows(status: &Value) -> Vec<Value> {
             "detail":detail,"disabled":active.is_none() || active.is_some_and(|m| m["languages"] == "en")}),
         json!({"id":"speech.storage","section":"transcription","group":"Storage",
             "label":"Downloaded Models","control":"status",
-            "value": if storage > 0 { format!("{} in Powermove’s data folder.", format_bytes(storage)) } else { "No models on this Mac yet.".into() },
-            "detail":"Transcription runs on this Mac and your audio is never uploaded."}),
+            "value": if storage > 0 { format!("{} in Powermove’s data folder.", format_bytes(storage)) } else { pm_os::mac_or_pc!("No models on this Mac yet.", "No models on this PC yet.").into() },
+            "detail":pm_os::mac_or_pc!("Transcription runs on this Mac and your audio is never uploaded.", "Transcription runs on this PC and your audio is never uploaded.")}),
     ]
 }
 /// The store's status, or `None` before the app installs it.

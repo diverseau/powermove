@@ -197,8 +197,12 @@ pub enum ProjectIoError {
 
 /// [`ProjectIoError::StillCopying`]'s text, which the app finds in a
 /// failure's message.
-pub const STILL_COPYING: &str = "This project file is still being copied to this Mac. Wait \
-     until the copy or sync is done, then open it again.";
+pub const STILL_COPYING: &str = pm_os::mac_or_pc!(
+    "This project file is still being copied to this Mac. Wait \
+     until the copy or sync is done, then open it again.",
+    "This project file is still being copied to this PC. Wait \
+     until the copy or sync is done, then open it again.",
+);
 
 /// How a recovery choice refused because the chosen version was replaced
 /// as it was placed begins, which the app finds in a failure's message.

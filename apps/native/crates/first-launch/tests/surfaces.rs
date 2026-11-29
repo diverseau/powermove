@@ -59,7 +59,10 @@ fn n001_low_disk_says_how_much_and_a_stranger_asks_for_a_check() {
     model.gate = m::Gate::LowDisk;
     assert_eq!(
         model.low_disk_view("8 GB", "4 GB").line,
-        "Powermove needs 8 GB free to copy your library, and this Mac has 4 GB. Nothing was deleted."
+        format!(
+            "Powermove needs 8 GB free to copy your library, and {} has 4 GB. Nothing was deleted.",
+            pm_os::THIS_COMPUTER
+        )
     );
 }
 #[test]
@@ -115,7 +118,7 @@ fn n003_summary_omits_zero_rows_and_report_promises_no_way_back() {
         kind: m::ReportKind::Conflicts,
     });
     assert_eq!(report.sections().len(), 1);
-    assert_eq!(m::ReportKind::Conflicts.section().1, "Show in Finder");
+    assert_eq!(m::ReportKind::Conflicts.section().1, pm_os::SHOW_IN_FILES);
     assert!(
         report
             .footer_actions()

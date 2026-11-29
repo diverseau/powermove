@@ -338,7 +338,7 @@ pub fn registry_switch(origin: &str, to_default: bool) -> Confirmation {
 
 pub fn claude_consent(kind: super::client_consent::PromptKind) -> Confirmation {
     match kind{
-        super::client_consent::PromptKind::Add=>Confirmation{message:"Add Powermove to the Claude app?".into(),informative:"Claude could then use Powermove’s tools on this Mac, including working in your open projects. You can change this anytime in Settings ▸ Accounts.".into(),buttons:vec!["Don’t Add".into(),"Add to Claude".into()],default:0,destructive:None},
+        super::client_consent::PromptKind::Add=>Confirmation{message:"Add Powermove to the Claude app?".into(),informative:pm_os::mac_or_pc!("Claude could then use Powermove’s tools on this Mac, including working in your open projects. You can change this anytime in Settings ▸ Accounts.", "Claude could then use Powermove’s tools on this PC, including working in your open projects. You can change this anytime in Settings ▸ Accounts.").into(),buttons:vec!["Don’t Add".into(),"Add to Claude".into()],default:0,destructive:None},
         super::client_consent::PromptKind::SwitchOriginal=>Confirmation{message:"Use Powermove Native with the Claude app?".into(),informative:"Claude is set up to use the original Powermove app. Switching changes that one entry in Claude’s settings, and you can change it anytime in Settings ▸ Accounts.".into(),buttons:vec!["Keep Original".into(),"Switch to Powermove Native".into()],default:0,destructive:None},
     }
 }
@@ -355,7 +355,7 @@ pub fn external_client(client: super::agent_clients::Client) -> (&'static str, &
         Client::Cursor => ("Cursor", "Your Cursor plan."),
         Client::Vscode => ("VS Code", "GitHub Copilot’s agent mode."),
         Client::Windsurf => ("Windsurf", "Your Windsurf plan."),
-        Client::LmStudio => ("LM Studio", "Models on this Mac, in LM Studio’s chat."),
+        Client::LmStudio => ("LM Studio", pm_os::mac_or_pc!("Models on this Mac, in LM Studio’s chat.", "Models on this PC, in LM Studio’s chat.")),
         Client::Opencode => ("OpenCode", "Any provider you use in OpenCode."),
     }
 }

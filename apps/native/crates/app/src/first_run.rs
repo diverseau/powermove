@@ -1421,7 +1421,7 @@ pub(crate) fn step_frame(
                 back: Some("Back to Agent Choice".into()),
                 title: "Speech to text".into(),
                 outline: Some(steps_outline(Some(3))),
-                line: "Transcribe speech for captions, on this Mac.".into(),
+                line: pm_os::mac_or_pc!("Transcribe speech for captions, on this Mac.", "Transcribe speech for captions, on this PC.").into(),
                 choices: rows,
                 note,
                 // The model row shows its download, not a selection.
@@ -1479,7 +1479,7 @@ fn steps_outline(current: Option<usize>) -> pm_shell::welcome::Outline {
             "Work the way you already do.",
             "Your Powermove account.",
             "It builds what you ask for, in the editor.",
-            "Captions and transcripts, on this Mac.",
+            pm_os::mac_or_pc!("Captions and transcripts, on this Mac.", "Captions and transcripts, on this PC."),
         ]
         .map(str::to_owned)
         .to_vec(),
@@ -1565,7 +1565,8 @@ fn recent_frame(recent: &Recent) -> Frame {
             title: "Recent work couldn’t come in".into(),
             line: match low_disk {
                 Some((needed, available)) => format!(
-                    "It needs {needed} free on this Mac, and there’s {available}. Nothing in the original app changed. You can try again from Settings › Storage."
+                    "It needs {needed} free on {this}, and there’s {available}. Nothing in the original app changed. You can try again from Settings › Storage.",
+                    this = pm_os::THIS_COMPUTER,
                 ),
                 None => format!(
                     "{reason} Nothing in the original app changed. You can try again from Settings › Storage."

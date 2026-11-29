@@ -19,7 +19,7 @@ use std::{
 const SAMPLE: Duration = Duration::from_millis(500);
 /// A panel that stops painting for this long stops sampling.
 const HIDDEN: Duration = Duration::from_secs(1);
-const NOT_REPORTED: &str = "Not available on this Mac.";
+const NOT_REPORTED: &str = pm_os::mac_or_pc!("Not available on this Mac.", "Not available on this PC.");
 
 #[derive(Default)]
 pub struct State {

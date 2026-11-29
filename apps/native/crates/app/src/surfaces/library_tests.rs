@@ -222,7 +222,7 @@ fn context_menus_match_spec_and_file_backing_controls_reveal() {
         ]
     );
     r.file = Some(std::env::temp_dir().join("Film.pmv"));
-    assert!(labels(&r).contains(&Some("Show in Finder")));
+    assert!(labels(&r).contains(&Some(pm_os::SHOW_IN_FILES)));
     r.trashed = true;
     assert_eq!(
         labels(&r),

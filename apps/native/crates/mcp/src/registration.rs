@@ -109,7 +109,7 @@ const SPECS: &[Spec] = &[
     Spec {
         id: "lm-studio",
         name: "LM Studio",
-        detail: "Models on this Mac, in LM Studio’s chat.",
+        detail: pm_os::mac_or_pc!("Models on this Mac, in LM Studio’s chat.", "Models on this PC, in LM Studio’s chat."),
         config: ".lmstudio/mcp.json",
         format: Format::Servers,
         installed: &["/Applications/LM Studio.app", ".lmstudio"],

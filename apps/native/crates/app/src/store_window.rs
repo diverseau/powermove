@@ -2122,7 +2122,7 @@ impl StoreWindow {
             rows.push(("Check for Updates".to_owned(), CardAct::CheckForUpdates));
         }
         if self.folder(&menu.id).is_some() {
-            rows.push(("Show in Finder".to_owned(), CardAct::ShowInFinder));
+            rows.push((pm_os::SHOW_IN_FILES.to_owned(), CardAct::ShowInFinder));
         }
         if !menu.yours {
             rows.push(("Uninstall…".to_owned(), CardAct::Uninstall));
@@ -2390,7 +2390,7 @@ impl StoreWindow {
         let made = if self.yours.is_empty() {
             self.empty_card(
                 "Nothing Made Yet",
-                "Extensions you make on this Mac show up here.",
+                pm_os::mac_or_pc!("Extensions you make on this Mac show up here.", "Extensions you make on this PC show up here."),
                 None,
             )
             .into_any_element()

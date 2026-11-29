@@ -2114,8 +2114,9 @@ impl Kernel {
                         let since = project_io::local_time(l.at / 1000);
                         match l.why {
                             project_io::Undecided::Active => Some(format!(
-                                "This project is being saved right now by another copy of                                  Powermove on this Mac (user {}, since {since}). Nothing was                                  moved. Open it again when that save has finished.",
-                                owner.user
+                                "This project is being saved right now by another copy of                                  Powermove on {this} (user {}, since {since}). Nothing was                                  moved. Open it again when that save has finished.",
+                                owner.user,
+                                this = pm_os::THIS_COMPUTER,
                             )),
                             project_io::Undecided::Elsewhere => Some(format!(
                                 "A save of this project from the computer “{}” (user {}),                                  begun {since}, has not finished: that computer may still be                                  saving, or it stopped part way. Nothing was moved or removed.                                  Its files are next to where the project was: {}",

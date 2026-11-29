@@ -307,7 +307,7 @@ impl MenuAction {
             Self::OpenNewWindow => "Open in New Window",
             Self::Rename => "Rename…",
             Self::Duplicate => "Duplicate",
-            Self::Reveal => "Show in Finder",
+            Self::Reveal => pm_os::SHOW_IN_FILES,
             Self::Trash => "Move to Trash…",
             Self::PutBack => "Restore",
             Self::DeleteImmediately => "Delete Forever…",

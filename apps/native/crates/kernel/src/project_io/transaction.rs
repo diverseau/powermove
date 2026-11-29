@@ -1916,7 +1916,7 @@ fn use_leftover_now(
     // A save that is going on right now is not for anyone to choose from.
     if held_by_another(record) == Some(Undecided::Active) {
         return Err(ProjectIoError::Invalid(
-            "This project is being saved right now by another copy of Powermove on this Mac."
+            pm_os::mac_or_pc!("This project is being saved right now by another copy of Powermove on this Mac.", "This project is being saved right now by another copy of Powermove on this PC.")
                 .into(),
         ));
     }

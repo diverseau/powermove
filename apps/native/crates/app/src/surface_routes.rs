@@ -783,7 +783,7 @@ impl Controller {
     fn bring_sign_ins(&mut self, cx: &mut Context<Self>) {
         use pm_first_launch::{Config, KeychainDenied, SecretRetryOutcome, secrets};
         let Some(electron_profile) = self.electron.clone() else {
-            self.message = "There’s no original app on this Mac.".into();
+            self.message = pm_os::mac_or_pc!("There’s no original app on this Mac.", "There’s no original app on this PC.").into();
             cx.notify();
             return;
         };
