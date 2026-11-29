@@ -200,6 +200,86 @@ pub struct Tab {
     pub window: isize,
     pub title: String,
     pub edited: bool,
+    /// The project's file, when it has one.
+    pub file: Option<String>,
+}
+/// Whether another tab's different title starts and ends as `title` does, so
+/// cutting both in the middle would show the same text.
+fn alike_ends(title: &str, tabs: &[Tab]) -> bool {
+    const ENDS: usize = 8;
+    let ends = |t: &str| {
+        let chars: Vec<char> = t.chars().collect();
+        let n = chars.len();
+        (
+            chars[..ENDS.min(n)].iter().collect::<String>(),
+            chars[n.saturating_sub(ENDS)..].iter().collect::<String>(),
+        )
+    };
+    let mine = ends(title);
+    tabs.iter().any(|t| t.title != title && ends(&t.title) == mine)
+}
+/// What a tab shows when its name would read like another tab's however it
+/// is cut: the name from the word where the two part, after an ellipsis.
+/// `None`: the name as it is.
+fn distinct_title(title: &str, tabs: &[Tab]) -> Option<String> {
+    if !alike_ends(title, tabs) {
+        return None;
+    }
+    let chars: Vec<char> = title.chars().collect();
+    let shared = tabs
+        .iter()
+        .filter(|t| t.title != title && alike_ends(&t.title, tabs))
+        .map(|t| chars.iter().zip(t.title.chars()).take_while(|(a, b)| **a == *b).count())
+        .max()?;
+    // Back to the start of the word where they part.
+    let start = chars[..shared.min(chars.len())]
+        .iter()
+        .rposition(|c| c.is_whitespace())
+        .map_or(0, |i| i + 1);
+    (start > 0).then(|| format!("…{}", chars[start..].iter().collect::<String>()))
+}
+/// What a tab's cell says (macOS's `tab_label`): names that read alike show
+/// from where they part; a name another tab has exactly leads with what
+/// tells the two apart (its file's name, or its folder's when those match
+/// too); projects of the library named alike are numbered after the first.
+pub fn tab_label(tab: &Tab, tabs: &[Tab]) -> String {
+    if let Some(distinct) = distinct_title(&tab.title, tabs) {
+        return distinct;
+    }
+    let twins: Vec<&Tab> = tabs
+        .iter()
+        .filter(|t| t.window != tab.window && t.title == tab.title)
+        .collect();
+    if twins.is_empty() {
+        return tab.title.clone();
+    }
+    let path = |t: &Tab| t.file.as_deref().map(std::path::PathBuf::from);
+    let stem = |t: &Tab| path(t).and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+    let folder = |t: &Tab| {
+        path(t).and_then(|p| p.parent().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()))
+    };
+    let hint = match stem(tab) {
+        Some(own) if twins.iter().all(|t| stem(t).as_deref() != Some(own.as_str())) => Some(own),
+        _ => folder(tab).filter(|own| twins.iter().all(|t| folder(t).as_deref() != Some(own.as_str()))),
+    };
+    match hint {
+        Some(hint) => format!("{hint} · {}", tab.title),
+        None => {
+            let place = tabs
+                .iter()
+                .filter(|t| t.title == tab.title)
+                .position(|t| t.window == tab.window)
+                .unwrap_or(0);
+            if place == 0 { tab.title.clone() } else { format!("{} ({})", tab.title, place + 1) }
+        }
+    }
+}
+/// A tab's tooltip: its whole name, and where the project is.
+pub fn tab_tooltip(tab: &Tab) -> String {
+    match &tab.file {
+        Some(file) => format!("{}\n{file}", tab.title),
+        None => format!("{}\nLibrary", tab.title),
+    }
 }
 /// The tabs of `hwnd`'s group, in order (Tabs mode, more than one project).
 pub fn strip_tabs(hwnd: isize) -> Vec<Tab> {
@@ -217,6 +297,7 @@ pub fn strip_tabs(hwnd: isize) -> Vec<Tab> {
                 window: w,
                 title,
                 edited: chrome.edited,
+                file: chrome.file.clone(),
             })
         })
         .collect();
@@ -577,6 +658,8 @@ pub struct Chrome {
     pub menu: Option<(Vec<MenuEntry>, f32, f32, Option<String>)>,
     pub agent_undo: Option<(u64, u64)>,
     pub agent_effect_frames: u64,
+    /// The project's file, when it has one (macOS's represented URL).
+    pub file: Option<String>,
 }
 
 impl Host {
@@ -803,12 +886,13 @@ impl Host {
         title: &str,
         subtitle: &str,
         edited: bool,
-        _path: Option<&std::path::Path>,
+        path: Option<&std::path::Path>,
     ) {
         let mut chrome = self.chrome.borrow_mut();
         let changed = chrome.document.0 != title || chrome.edited != edited;
         chrome.document = (title.into(), subtitle.into());
         chrome.edited = edited;
+        chrome.file = path.map(|p| p.to_string_lossy().into_owned());
         // Its tab in the strip of the window its group shows reads anew.
         if changed && crate::tab_group::group_of(self.window.hwnd()).len() > 1 {
             defer(|cx| cx.refresh_windows());
@@ -1629,6 +1713,10 @@ pub fn bring_forward(window: &NativeWindow) {
     let hwnd = window.hwnd() as *mut core::ffi::c_void;
     // SAFETY: plain window calls on a handle of this process.
     unsafe {
+        if crate::background() {
+            ShowWindow(hwnd, windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE);
+            return;
+        }
         ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
         SetForegroundWindow(hwnd);
     }

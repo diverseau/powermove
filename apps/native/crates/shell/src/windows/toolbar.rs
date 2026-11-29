@@ -531,7 +531,9 @@ fn window_tabs(
         let group = SharedString::from(format!("pm-wtab-{index}"));
         let base = cell(("pm-wtab", index).into(), selected || lifted);
         let base = if tab.window == own { keys.item(base, "project", 8., window) } else { base };
-        let (w, title) = (tab.window, tab.title.clone());
+        let (w, title) = (tab.window, crate::native::tab_label(tab, tabs));
+        let tip = crate::native::tab_tooltip(tab);
+        let file = tab.file.clone();
         let (open, close, middle, menu) = (send.clone(), w, w, w);
         let edited = tab.edited;
         let mut el = base
@@ -543,7 +545,7 @@ fn window_tabs(
             .min_w(px(pm_design::tab::MIN))
             .max_w(px(pm_design::tab::MAX))
             .gap(px(6.))
-            .tooltip(crate::kit::tooltip(t, &title))
+            .tooltip(crate::kit::tooltip(t, &tip))
             .child(measure(&cells[index]))
             .on_mouse_down(MouseButton::Left, move |e, window, _| {
                 TAB_DRAG.with(|d| {
@@ -572,7 +574,7 @@ fn window_tabs(
                 close_tab(middle);
             })
             .on_mouse_down(MouseButton::Right, move |e, window, _| {
-                tab_menu(menu, own, e.position, window);
+                tab_menu(menu, own, file.clone(), e.position, window);
             });
         if edited {
             el = el.child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(t.colors.secondary)));
@@ -704,10 +706,18 @@ fn close_tab(w: isize) {
     crate::native::request_close(&crate::native::NativeWindow::from_hwnd(w));
 }
 
-/// A tab's menu (macOS's): Rename…, Close Tab, Close Other Tabs, Move Tab
-/// Left / Right, Move Tab to New Window.
-fn tab_menu(w: isize, own: isize, at: Point<Pixels>, window: &Window) {
-    let items = vec![
+/// A tab's menu (macOS's): where the project is (its file in File
+/// Explorer and its path, or the project in Home), Rename…, Close Tab,
+/// Close Other Tabs, Move Tab Left / Right, Move Tab to New Window.
+fn tab_menu(w: isize, own: isize, file: Option<String>, at: Point<Pixels>, window: &Window) {
+    let mut items = match &file {
+        Some(_) => vec![
+            row(6, "Show in File Explorer", false, false),
+            row(7, "Copy Path", false, false),
+        ],
+        None => vec![row(8, "Show in Home", false, false)],
+    };
+    items.extend([
         row(0, "Rename…", false, false),
         row(usize::MAX, "", false, true),
         row(1, "Close Tab", false, false),
@@ -716,12 +726,32 @@ fn tab_menu(w: isize, own: isize, at: Point<Pixels>, window: &Window) {
         row(3, "Move Tab Left", false, false),
         row(4, "Move Tab Right", false, false),
         row(5, "Move Tab to New Window", false, false),
-    ];
+    ]);
     crate::popup_menu::show(
         window.window_handle(),
         items,
         crate::popup_menu::Anchor::Point(at),
-        move |choice, _| match choice {
+        move |choice, cx| match choice {
+            Some(6) => {
+                if let Some(file) = &file {
+                    // File Explorer, the file selected (a window program:
+                    // no console opens).
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(format!("/select,{file}"))
+                        .spawn();
+                }
+            }
+            Some(7) => {
+                if let Some(file) = file {
+                    cx.write_to_clipboard(ClipboardItem::new_string(file));
+                }
+            }
+            Some(8) => {
+                if w != own {
+                    crate::tab_group::select(w);
+                }
+                crate::native::route(w, "home");
+            }
             Some(0) => {
                 if w != own {
                     crate::tab_group::select(w);

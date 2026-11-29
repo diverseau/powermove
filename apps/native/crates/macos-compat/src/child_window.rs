@@ -26,6 +26,8 @@ pub fn attach(child: &NativeWindow, parent: &NativeWindow) {
 
 /// Shows `window`, giving it the keyboard when `key`.
 pub fn show(window: &NativeWindow, key: bool) {
+    // The background test mode: nothing takes the front.
+    let key = key && !pm_shell::background();
     // SAFETY: shows our own window.
     unsafe {
         ShowWindow(hwnd(window), if key { SW_SHOW } else { SW_SHOWNA });

@@ -22,6 +22,12 @@ pub fn set_review_tabs(tabs: bool) {
     REVIEW_TABS.store(if tabs { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
     set_tabs_mode(tabs);
 }
+/// The background test mode (`PM_NATIVE_BACKGROUND`): windows stay cloaked
+/// and nothing the app shows takes the front.
+#[cfg(windows)]
+pub fn background() -> bool {
+    gpui_windows::background()
+}
 /// Sets the mode for the projects opened from now on.
 pub fn set_tabs_mode(tabs: bool) {
     TABS_MODE.store(tabs, std::sync::atomic::Ordering::Relaxed);
