@@ -242,6 +242,11 @@ impl TextField {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.state.read(cx).focus_handle(cx)
     }
+    /// The editor's focus (the canvas slot's menu hands it the keyboard
+    /// back before a Cut, Copy or Paste).
+    pub fn focus(&self, cx: &App) -> FocusHandle {
+        self.focus_handle(cx)
+    }
     pub fn code_editor(&mut self, family: &str) {
         self.set_code(family);
         self.fill = true;
@@ -468,6 +473,18 @@ impl TextField {
                 s.select_to(end, cx);
             }
         });
+    }
+    /// Canvas: puts `text` over the UTF-16 range `start..end`, as typing
+    /// it would (a spelling guess chosen from the menu), the caret after it.
+    pub fn replace_utf16(&mut self, start: usize, end: usize, text: &str, cx: &mut Context<Self>) {
+        let value = self.text(cx);
+        let (a, b) = (byte_offset(&value, start), byte_offset(&value, end));
+        let edited = format!("{}{text}{}", &value[..a], &value[b.max(a)..]);
+        self.set_text_quietly(&edited, cx);
+        let caret = a + text.len();
+        self.state.update(cx, |s, cx| s.move_to(caret, cx));
+        cx.emit(TextEvent::Changed(edited));
+        cx.notify();
     }
     /// Canvas: the range an input method is composing, in UTF-16 units.
     pub fn composition_utf16(&self, cx: &App) -> Option<(usize, usize)> {

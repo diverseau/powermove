@@ -147,6 +147,9 @@ pub mod popup_menu;
 #[path = "windows/canvas_text.rs"]
 pub mod canvas_text;
 #[cfg(windows)]
+#[path = "windows/spelling.rs"]
+pub mod spelling;
+#[cfg(windows)]
 #[path = "windows/picker_menu.rs"]
 pub mod picker_menu;
 #[cfg(windows)]

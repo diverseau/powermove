@@ -864,6 +864,17 @@ impl GizmoSurface {
                 TextEvent::Committed(_) | TextEvent::Cancelled | TextEvent::Submitted(_) => {}
             }
         }
+        // Windows: a word learned or ignored from the menu wakes this with
+        // no event; the slot keeps its check until the text changes, so
+        // reading it again is cheap.
+        #[cfg(windows)]
+        if let Some(s) = self.text.as_mut().filter(|s| s.active()) {
+            let misspelled = input.misspelled();
+            if s.misspelled != misspelled {
+                s.misspelled = misspelled;
+                cx.notify();
+            }
+        }
     }
     fn text_key(&mut self, key: &str, cx: &mut Context<Self>) {
         if key == "commit" {
@@ -1709,11 +1720,12 @@ impl TextInput for NativeInput {
     fn set_font(&self, family: &str, points: f64) {
         self.0.set_font(family, points);
     }
-    // Windows has no system spelling over a GPUI field yet.
     fn misspelled(&self) -> Vec<(usize, usize)> {
-        Vec::new()
+        self.0.misspelled()
     }
-    fn context_menu(&self, _word: (usize, usize)) {}
+    fn context_menu(&self, word: (usize, usize)) {
+        self.0.context_menu(word);
+    }
     fn place(&self, bounds: Bounds<Pixels>, clip: Bounds<Pixels>) {
         self.0.place(bounds, clip);
     }
