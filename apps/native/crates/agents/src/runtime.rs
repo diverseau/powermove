@@ -28,7 +28,13 @@ impl Runtime {
             Self::Claude => "claude",
         }
     }
+    /// The native executable's file name (`claude.exe` on Windows).
+    pub fn executable(self) -> String {
+        format!("{}{}", self.name(), std::env::consts::EXE_SUFFIX)
+    }
 }
+/// The npm platform the runtime packages are published for.
+const PLATFORM: &str = if cfg!(windows) { "win32" } else { "darwin" };
 #[derive(Clone, Copy, Debug)]
 pub enum Arch {
     Arm64,
@@ -52,9 +58,11 @@ impl Arch {
         }
     }
     fn triple(self) -> &'static str {
-        match self {
-            Self::Arm64 => "aarch64-apple-darwin",
-            Self::X64 => "x86_64-apple-darwin",
+        match (self, cfg!(windows)) {
+            (Self::Arm64, false) => "aarch64-apple-darwin",
+            (Self::X64, false) => "x86_64-apple-darwin",
+            (Self::Arm64, true) => "aarch64-pc-windows-msvc",
+            (Self::X64, true) => "x86_64-pc-windows-msvc",
         }
     }
 }
@@ -68,14 +76,14 @@ pub struct Pin {
 impl Pin {
     pub fn package(&self) -> String {
         match self.provider {
-            Runtime::Claude => format!("@anthropic-ai/claude-code-darwin-{}", self.arch.name()),
+            Runtime::Claude => format!("@anthropic-ai/claude-code-{PLATFORM}-{}", self.arch.name()),
             Runtime::Codex => "@openai/codex".into(),
         }
     }
     pub fn package_version(&self) -> String {
         match self.provider {
             Runtime::Claude => self.version.clone(),
-            Runtime::Codex => format!("{}-darwin-{}", self.version, self.arch.name()),
+            Runtime::Codex => format!("{}-{PLATFORM}-{}", self.version, self.arch.name()),
         }
     }
     pub fn registry_url(&self) -> io::Result<String> {
@@ -261,7 +269,7 @@ pub fn install(
     extract(&archive, &target, pin)?;
     // Drop the verified tarball once extracted so we never keep ~100 MB archives on disk.
     fs::remove_file(&archive)?;
-    let binary = target.join("bin").join(pin.provider.name());
+    let binary = target.join("bin").join(pin.provider.executable());
     #[cfg(unix)]
     {
         use pm_os::fs::PermissionsExt;
@@ -289,6 +297,16 @@ pub fn install(
         fs::rename(staged, root.join(pin.provider.name()))?;
         pm_os::fs::sync_path(&root)?;
     }
+    // Windows links need Developer Mode: the active version is named in a
+    // file instead, swapped as atomically.
+    #[cfg(windows)]
+    atomic_write(
+        &root.join(format!("{}.active", pin.provider.name())),
+        target
+            .file_name()
+            .ok_or_else(|| error("Missing runtime version"))?
+            .as_encoded_bytes(),
+    )?;
     cleanup.armed = false;
     // Legacy metadata remains compatible; discovery validates metadata embedded
     // in the atomically swapped tree, surviving death before this sidecar write.
@@ -296,7 +314,18 @@ pub fn install(
         &root.join(format!("{}.json", pin.provider.name())),
         &serde_json::to_vec(&installed)?,
     )?;
-    Ok(binary)
+    Ok(plain(binary))
+}
+/// `path` without Windows' `\\?\` prefix, which `canonicalize` adds and some
+/// runtimes mishandle as their own location.
+fn plain(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(rest) = path.to_str().and_then(|p| p.strip_prefix(r"\\?\"))
+        && rest.as_bytes().get(1) == Some(&b':')
+    {
+        return PathBuf::from(rest);
+    }
+    path
 }
 /// Read only the managed versions tree. No caller-provided OAuth directory.
 pub fn candidate(root: &Path, provider: Runtime, app_version: &str) -> io::Result<Option<PathBuf>> {
@@ -320,9 +349,23 @@ pub fn candidate_for_pin(root: &Path, pin: &Pin) -> io::Result<Option<PathBuf>> 
     }
     Ok(Some(bin))
 }
+/// The active version's folder: what `<root>/<provider>` links to, or on
+/// Windows what `<root>/<provider>.active` names.
+fn active(root: &Path, provider: Runtime) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        let name = fs::read_to_string(root.join(format!("{}.active", provider.name())))?;
+        let name = name.trim();
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return Err(error("Invalid active runtime"));
+        }
+        fs::canonicalize(root.join(".versions").join(name))
+    }
+    #[cfg(not(windows))]
+    fs::canonicalize(root.join(provider.name()))
+}
 fn resolve_installed(root: &Path, provider: Runtime) -> io::Result<Option<(Installed, PathBuf)>> {
-    let link = root.join(provider.name());
-    let target = match fs::canonicalize(&link) {
+    let target = match active(root, provider) {
         Ok(v) => v,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -331,12 +374,12 @@ fn resolve_installed(root: &Path, provider: Runtime) -> io::Result<Option<(Insta
         return Err(error("Runtime link leaves managed versions"));
     }
     let installed: Installed = serde_json::from_slice(&fs::read(target.join("installed.json"))?)?;
-    let bin = target.join("bin").join(provider.name());
+    let bin = target.join("bin").join(provider.executable());
     let m = fs::symlink_metadata(&bin)?;
     if !m.is_file() || m.file_type().is_symlink() {
         return Err(error("Runtime is not a regular native binary"));
     }
-    Ok(Some((installed, bin)))
+    Ok(Some((installed, plain(bin))))
 }
 /// Remove superseded `.versions/<provider>-*` directories that are no longer active.
 pub fn prune_inactive(root: &Path, provider: Runtime) -> io::Result<usize> {
@@ -345,7 +388,7 @@ pub fn prune_inactive(root: &Path, provider: Runtime) -> io::Result<usize> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(e),
     };
-    let active = fs::canonicalize(root.join(provider.name())).ok();
+    let active = active(root, provider).ok();
     let prefix = format!("{}-", provider.name());
     let mut removed = 0;
     for entry in fs::read_dir(&versions)? {
@@ -449,7 +492,8 @@ fn extract(archive: &Path, target: &Path, pin: &Pin) -> io::Result<()> {
             return Err(error("Runtime archive too large"));
         }
         let selected = match pin.provider {
-            Runtime::Claude => (name == "package/claude").then(|| "bin/claude".to_owned()),
+            Runtime::Claude => (name == format!("package/{}", pin.provider.executable()))
+                .then(|| format!("bin/{}", pin.provider.executable())),
             Runtime::Codex => name
                 .strip_prefix(&format!("package/vendor/{}/", pin.arch.triple()))
                 .filter(|s| {
@@ -512,7 +556,7 @@ fn extract(archive: &Path, target: &Path, pin: &Pin) -> io::Result<()> {
             &mut io::sink(),
         )?;
     }
-    if !seen.contains(&format!("bin/{}", pin.provider.name())) {
+    if !seen.contains(&format!("bin/{}", pin.provider.executable())) {
         return Err(error("Runtime tarball lacks native executable"));
     }
     Ok(())
@@ -537,8 +581,8 @@ pub fn bundled_pin(provider: Runtime, arch: Arch) -> Pin {
     let pins: Value = serde_json::from_str(include_str!("../fixtures/runtime-pins.json"))
         .expect("reviewed runtime pins");
     let package = match provider {
-        Runtime::Claude => format!("@anthropic-ai/claude-code-darwin-{}", arch.name()),
-        Runtime::Codex => format!("@openai/codex-darwin-{}", arch.name()),
+        Runtime::Claude => format!("@anthropic-ai/claude-code-{PLATFORM}-{}", arch.name()),
+        Runtime::Codex => format!("@openai/codex-{PLATFORM}-{}", arch.name()),
     };
     let integrity = pins["pins"]
         .as_array()
@@ -655,9 +699,13 @@ impl Registry for NpmRegistry {
 pub struct NativeProbe;
 impl Probe for NativeProbe {
     fn version(&mut self, binary: &Path) -> io::Result<String> {
-        let mut child = std::process::Command::new(binary)
+        let mut command = std::process::Command::new(binary);
+        command.env_clear();
+        // Windows programs need the system folder to start at all.
+        #[cfg(windows)]
+        command.envs(["SystemRoot", "windir"].into_iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
+        let mut child = command
             .arg("--version")
-            .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("LANG", "C")
             .stdin(std::process::Stdio::null())

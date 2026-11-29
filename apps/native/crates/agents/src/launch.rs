@@ -216,7 +216,9 @@ impl Environment {
     /// Explicit override, then an on-demand managed runtime, then a bundled one.
     pub fn binary(&self, provider: Runtime) -> Option<PathBuf> {
         let name = provider.name();
-        let bundled = || Some(self.resources.as_ref()?.join(name).join("bin").join(name));
+        let bundled = || {
+            Some(self.resources.as_ref()?.join(name).join("bin").join(provider.executable()))
+        };
         let root = self.runtimes_root();
         let pin = runtime::bundled_pin(provider, runtime::current_arch());
         let managed = runtime::candidate_for_pin(&root, &pin)
@@ -361,7 +363,9 @@ fn private_store(config: &Path) -> std::io::Result<()> {
     pm_os::fs::set_mode(config, 0o600)
 }
 fn executable(path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    // Windows keeps no execute bit: a file is a program by its name.
+    fs::metadata(path)
+        .is_ok_and(|m| m.is_file() && (cfg!(windows) || m.permissions().mode() & 0o111 != 0))
 }
 /// The shape both providers' model ids share.
 pub fn is_valid_model_id(id: &str) -> bool {

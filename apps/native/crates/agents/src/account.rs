@@ -87,8 +87,16 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
         eprintln!("Powermove (development build) would open: {url}");
         return Ok(());
     }
-    Command::new("/usr/bin/open")
-        .arg(url)
+    #[cfg(windows)]
+    let mut open = {
+        // The URL handler's own entry: no shell parses the address.
+        let mut c = Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(not(windows))]
+    let mut open = Command::new("/usr/bin/open");
+    open.arg(url)
         .status()
         .map_err(|e| e.to_string())?
         .success()
