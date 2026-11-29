@@ -1439,11 +1439,15 @@ impl SurfaceView {
             {
                 self.focus.entry(id).or_insert_with(|| cx.focus_handle());
             }
+            // On Windows a secure field is an editor too (AppKit's form
+            // draws its own on macOS).
+            let secure = cfg!(windows) && view.component == Some(Component::SecureField);
             if !self.appkit
-                || !matches!(
-                    view.component,
-                    Some(Component::NumberField | Component::TextField)
-                )
+                || !(secure
+                    || matches!(
+                        view.component,
+                        Some(Component::NumberField | Component::TextField)
+                    ))
                 || view.disabled
             {
                 continue;
@@ -1981,6 +1985,10 @@ impl SurfaceView {
         let tokens = self.table.tokens.clone();
         let field = cx.new(|cx| {
             let mut field = TextField::new(kind, label, &value, tokens, window, cx);
+            #[cfg(windows)]
+            if view.component == Some(Component::SecureField) {
+                field.set_secure(cx);
+            }
             // A composer's panel draws the surface it is written on; a
             // colour's hex stands in its row's well.
             field.set_bare(kind == TextKind::Composer || view.bare);

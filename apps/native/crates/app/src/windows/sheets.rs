@@ -435,10 +435,15 @@ impl FormView {
         let mut fields = BTreeMap::new();
         let mut subscriptions = Vec::new();
         let mut wanted: Vec<(String, String, TextKind, Option<String>, Option<String>)> = vec![];
+        // Fields whose text never shows (`NSSecureTextField`: an API key).
+        let mut secure_ids = std::collections::HashSet::new();
         for item in &sheet.items {
             match item {
                 Item::Row { id, label, control, .. } => match control {
-                    Control::Text { placeholder, .. } => {
+                    Control::Text { placeholder, secure } => {
+                        if *secure {
+                            secure_ids.insert(id.clone());
+                        }
                         wanted.push((id.clone(), label.clone(), TextKind::Form, placeholder.clone(), None))
                     }
                     Control::Number { unit } => {
@@ -458,8 +463,12 @@ impl FormView {
         for (id, label, kind, placeholder, unit) in wanted {
             let value = form.borrow().values.get(&id).cloned().unwrap_or_default();
             let tokens = sheet.tokens.clone();
+            let secure = secure_ids.contains(&id);
             let field = cx.new(|cx| {
                 let mut field = TextField::new(kind, &label, &value, tokens, window, cx);
+                if secure {
+                    field.set_secure(cx);
+                }
                 field.set_fill(true);
                 if let Some(p) = &placeholder {
                     field.set_placeholder(p);

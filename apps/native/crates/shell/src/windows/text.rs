@@ -114,6 +114,10 @@ pub struct TextField {
     /// Focus asked for before the field was first drawn (a sheet's field,
     /// made while the window behind it is active), with its selection end.
     pending_focus: Option<Option<usize>>,
+    /// A secure field's text (`NSSecureTextField`): the editor holds a
+    /// bullet for each of its characters, so neither the screen nor a copy
+    /// shows it.
+    secret: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 impl EventEmitter<TextEvent> for TextField {}
@@ -135,7 +139,10 @@ impl TextField {
             if this.quiet {
                 return;
             }
-            let text = state.read(cx).as_str().to_owned();
+            if this.secret.is_some() && !this.fold_secret(&state, cx) {
+                return;
+            }
+            let text = this.text(cx);
             this.editing = text.clone();
             if this.kind == TextKind::Composer {
                 this.value = text.clone();
@@ -184,11 +191,53 @@ impl TextField {
             had_keyboard: false,
             shown_in: None,
             pending_focus: None,
+            secret: None,
             _subscriptions: subscriptions,
         }
     }
     fn text(&self, cx: &App) -> String {
-        self.state.read(cx).as_str().to_owned()
+        match &self.secret {
+            Some(secret) => secret.clone(),
+            None => self.state.read(cx).as_str().to_owned(),
+        }
+    }
+    /// Makes this a secure field: what is typed shows as bullets.
+    pub fn set_secure(&mut self, cx: &mut Context<Self>) {
+        if self.secret.is_none() {
+            let text = self.text(cx);
+            self.secret = Some(String::new());
+            self.set_text_quietly(&text, cx);
+        }
+    }
+    /// A secure field's edit: folds what the editor now holds into the
+    /// secret and puts bullets back in its place; whether the secret
+    /// changed.
+    fn fold_secret(&mut self, state: &Entity<EditableTextState>, cx: &mut Context<Self>) -> bool {
+        let Some(secret) = self.secret.as_mut() else {
+            return false;
+        };
+        let (shown, caret) = {
+            let s = state.read(cx);
+            let text = s.as_str();
+            let caret = text[..s.selection_bytes().start.min(text.len())].chars().count();
+            (text.to_owned(), caret)
+        };
+        let Some(folded) = fold_secret(secret, &shown, caret) else {
+            return false;
+        };
+        *secret = folded;
+        if shown.chars().any(|c| c != BULLET) {
+            let count = secret.chars().count();
+            let bullets: String = std::iter::repeat_n(BULLET, count).collect();
+            let caret = caret.min(count) * BULLET.len_utf8();
+            self.quiet = true;
+            state.update(cx, |s, cx| {
+                s.emplace(&bullets, cx);
+                s.move_to(caret, cx);
+            });
+            self.quiet = false;
+        }
+        true
     }
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.state.read(cx).focus_handle(cx)
@@ -265,9 +314,16 @@ impl TextField {
     }
     fn set_text_quietly(&mut self, value: &str, cx: &mut Context<Self>) {
         self.quiet = true;
+        let shown = match &mut self.secret {
+            Some(secret) => {
+                *secret = value.to_owned();
+                std::iter::repeat_n(BULLET, value.chars().count()).collect()
+            }
+            None => value.to_owned(),
+        };
         self.state.update(cx, |s, cx| {
-            s.emplace(value, cx);
-            s.move_to(value.len(), cx);
+            s.emplace(&shown, cx);
+            s.move_to(shown.len(), cx);
         });
         self.editing = value.into();
         self.quiet = false;
@@ -313,7 +369,7 @@ impl TextField {
     }
     /// Selects a UTF-16 prefix, leaving a filename extension intact.
     pub fn begin_editing_selecting_to(&mut self, end: usize, cx: &mut Context<Self>) {
-        let text = self.text(cx);
+        let text = self.state.read(cx).as_str().to_owned();
         let mut units = 0;
         let byte = text
             .char_indices()
@@ -499,6 +555,39 @@ impl TextField {
             }
         }
     }
+}
+
+/// What a secure field shows for each character, as macOS's.
+const BULLET: char = '\u{2022}';
+
+/// `secret` after an edit that left its editor showing `shown` (bullets,
+/// and whatever was just typed) with the caret at character `caret`: what
+/// was typed or pasted is one run, ending at the caret, over what had been
+/// selected; a deletion starts at the caret. `None`: nothing changed.
+fn fold_secret(secret: &str, shown: &str, caret: usize) -> Option<String> {
+    let shown: Vec<char> = shown.chars().collect();
+    let mut chars: Vec<char> = secret.chars().collect();
+    let had = chars.len();
+    let typed: Vec<usize> = (0..shown.len()).filter(|&i| shown[i] != BULLET).collect();
+    match (typed.first(), typed.last()) {
+        (Some(&first), Some(&last)) => {
+            let kept = shown.len() - (last + 1 - first);
+            let end = (first + had.saturating_sub(kept)).min(had);
+            chars.splice(first.min(had)..end, shown[first..=last].iter().copied());
+        }
+        _ if shown.len() < had => {
+            let at = caret.min(shown.len());
+            chars.drain(at..at + (had - shown.len()));
+        }
+        // Bullets coming back (an undo): they stand for themselves.
+        _ if shown.len() > had => {
+            let added = shown.len() - had;
+            let at = caret.saturating_sub(added).min(had);
+            chars.splice(at..at, std::iter::repeat_n(BULLET, added));
+        }
+        _ => return None,
+    }
+    Some(chars.into_iter().collect())
 }
 
 /// The most lines a multi-line field grows to before it scrolls.
