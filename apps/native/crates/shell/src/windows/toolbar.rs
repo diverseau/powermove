@@ -363,8 +363,12 @@ fn strip(
                 window,
             )),
     );
+    let own = crate::native::NativeWindow::of(window).map_or(0, |n| n.hwnd());
+    let tabs = crate::native::strip_tabs(own);
     let title = chrome.document.0.clone();
-    if !title.is_empty() && title != "Home" {
+    if !tabs.is_empty() {
+        row = window_tabs(row, t, &tabs, own, project_shown, &cell, send, keys, window);
+    } else if !title.is_empty() && title != "Home" {
         let open = send.clone();
         let mut project = keys
             .item(
@@ -435,6 +439,304 @@ fn strip(
         );
     }
     row.into_any_element()
+}
+
+/// A window tab dragged along the strip (macOS's `track_tab`).
+struct TabDrag {
+    /// The dragged tab's window and its place in the strip.
+    window: isize,
+    from: usize,
+    start: Point<Pixels>,
+    at: Point<Pixels>,
+    /// Past `TAB_DRAG_SLOP`: the tab travels (a click otherwise).
+    moving: bool,
+}
+thread_local! {
+    static TAB_DRAG: RefCell<Option<TabDrag>> = const { RefCell::new(None) };
+    /// The tab cells as last laid out, for where a drag lands.
+    static TAB_CELLS: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>> = const { RefCell::new(Vec::new()) };
+    /// A drag just ended on a tab: its click is not a selection.
+    static TAB_DRAGGED: Cell<bool> = const { Cell::new(false) };
+}
+/// How far the pointer travels on a tab before it is a drag, not a click.
+const TAB_DRAG_SLOP: f32 = 4.;
+/// How far above or below the strip a dragged tab tears off into a window.
+const TAB_TEAR: f32 = 36.;
+
+impl TabDrag {
+    fn by(&self) -> Point<Pixels> {
+        self.at - self.start
+    }
+    fn torn(&self, count: usize) -> bool {
+        self.by().y.abs() > px(TAB_TEAR) && count > 1
+    }
+    /// Where the tab would land: it passes a neighbour once its leading
+    /// edge passes that tab's middle (tabs are as wide as their titles).
+    fn landing(&self, cells: &[Bounds<Pixels>]) -> usize {
+        let Some(own) = cells.get(self.from) else {
+            return self.from;
+        };
+        let left = own.left() + self.by().x;
+        let right = left + own.size.width;
+        cells
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                let middle = c.center().x;
+                (*i < self.from && middle <= left) || (*i > self.from && middle < right)
+            })
+            .count()
+    }
+}
+
+/// Tabs mode: the strip's tabs are the windows of this window's group, as
+/// macOS's `sync_tab_strip`. A tab selects its window (its own steps out of
+/// Home or a page); its close button, the middle button or its menu close
+/// it; dragged it reorders, torn off the strip it becomes a window, let go
+/// on another window's strip it joins that window.
+#[allow(clippy::too_many_arguments)]
+fn window_tabs(
+    mut row: Div,
+    t: &Tokens,
+    tabs: &[crate::native::Tab],
+    own: isize,
+    project_shown: bool,
+    cell: &dyn Fn(ElementId, bool) -> Stateful<Div>,
+    send: &Send,
+    keys: &Keys,
+    window: &Window,
+) -> Div {
+    let ink = pm_design::tab::ink(t.scheme);
+    let cells: Vec<Rc<Cell<Bounds<Pixels>>>> = tabs.iter().map(|_| Rc::default()).collect();
+    let laid: Vec<Bounds<Pixels>> = TAB_CELLS.with(|c| c.borrow().iter().map(|b| b.get()).collect());
+    TAB_CELLS.with(|c| *c.borrow_mut() = cells.clone());
+    // Where the dragged tab is, and how the others make room for it.
+    let drag = TAB_DRAG.with(|d| {
+        d.borrow().as_ref().filter(|d| d.moving).map(|d| {
+            let landing = d.landing(&laid);
+            let room = laid.get(d.from).map_or(px(0.), |c| c.size.width + px(pm_design::tab::GAP));
+            (d.from, d.by(), d.torn(tabs.len()), landing, room)
+        })
+    });
+    for (index, tab) in tabs.iter().enumerate() {
+        let selected = project_shown && tab.window == own;
+        let shift = match drag {
+            Some((from, by, _, _, _)) if from == index => by.x,
+            Some((from, _, false, to, room)) if from < index && index <= to => -room,
+            Some((from, _, false, to, room)) if to <= index && index < from => room,
+            _ => px(0.),
+        };
+        let lifted = drag.is_some_and(|d| d.0 == index);
+        let faded = drag.is_some_and(|d| d.0 == index && d.2);
+        let group = SharedString::from(format!("pm-wtab-{index}"));
+        let base = cell(("pm-wtab", index).into(), selected || lifted);
+        let base = if tab.window == own { keys.item(base, "project", 8., window) } else { base };
+        let (w, title) = (tab.window, tab.title.clone());
+        let (open, close, middle, menu) = (send.clone(), w, w, w);
+        let edited = tab.edited;
+        let mut el = base
+            .group(group.clone())
+            .relative()
+            .left(shift)
+            .when(faded, |d| d.opacity(0.45))
+            .px(px(pm_design::tab::PAD))
+            .min_w(px(pm_design::tab::MIN))
+            .max_w(px(pm_design::tab::MAX))
+            .gap(px(6.))
+            .tooltip(crate::kit::tooltip(t, &title))
+            .child(measure(&cells[index]))
+            .on_mouse_down(MouseButton::Left, move |e, window, _| {
+                TAB_DRAG.with(|d| {
+                    *d.borrow_mut() = Some(TabDrag {
+                        window: w,
+                        from: index,
+                        start: e.position,
+                        at: e.position,
+                        moving: false,
+                    })
+                });
+                window.refresh();
+            })
+            .on_click(move |_, _, _| {
+                if TAB_DRAGGED.with(|d| d.replace(false)) {
+                    return;
+                }
+                if w == own {
+                    open("leaveHome", vec![]);
+                } else {
+                    crate::tab_group::select(w);
+                    crate::native::route(w, "leaveHome");
+                }
+            })
+            .on_mouse_up(MouseButton::Middle, move |_, _, _| {
+                close_tab(middle);
+            })
+            .on_mouse_down(MouseButton::Right, move |e, window, _| {
+                tab_menu(menu, own, e.position, window);
+            });
+        if edited {
+            el = el.child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(t.colors.secondary)));
+        }
+        el = el.child(div().truncate().child(title)).child(
+            div()
+                .id(("pm-wtab-close", index))
+                .absolute()
+                .right(px(pm_design::tab::CLOSE_PAD))
+                .size(px(pm_design::tab::CLOSE))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(0.)
+                .group_hover_style(group, |s| s.opacity(1.))
+                .hover_style(|s| s.bg(rgba_of(ink, pm_design::tab::FILL)))
+                .tooltip(crate::kit::tooltip(t, "Close Project"))
+                .child(symbol("xmark", 9., Weight::Semibold, t.colors.secondary, window))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    close_tab(close);
+                }),
+        );
+        // The travelling tab draws over its neighbours.
+        row = if lifted {
+            row.child(deferred(el))
+        } else {
+            row.child(el)
+        };
+    }
+    // While the pointer is down on a tab, the window's every move and
+    // release are the drag's, wherever the pointer goes.
+    if TAB_DRAG.with(|d| d.borrow().is_some()) {
+        let count = tabs.len();
+        let windows: Vec<isize> = tabs.iter().map(|t| t.window).collect();
+        row = row.child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+                        if phase != DispatchPhase::Bubble {
+                            return;
+                        }
+                        let moved = TAB_DRAG.with(|d| {
+                            let mut d = d.borrow_mut();
+                            let Some(d) = d.as_mut() else {
+                                return false;
+                            };
+                            d.at = e.position;
+                            let by = d.by();
+                            if !d.moving
+                                && (by.x.abs() > px(TAB_DRAG_SLOP) || by.y.abs() > px(TAB_TEAR))
+                            {
+                                d.moving = true;
+                            }
+                            d.moving
+                        });
+                        if moved {
+                            window.refresh();
+                        }
+                    });
+                    let windows = windows.clone();
+                    window.on_mouse_event(move |e: &MouseUpEvent, phase, window, _| {
+                        if phase != DispatchPhase::Bubble || e.button != MouseButton::Left {
+                            return;
+                        }
+                        let Some(mut d) = TAB_DRAG.with(|d| d.borrow_mut().take()) else {
+                            return;
+                        };
+                        d.at = e.position;
+                        window.refresh();
+                        if !d.moving {
+                            return;
+                        }
+                        TAB_DRAGGED.with(|f| f.set(true));
+                        drop_tab(&d, count, &windows, window);
+                    });
+                },
+            )
+            .absolute()
+            .size_0(),
+        );
+    }
+    row
+}
+
+/// A drag let go: torn off, the tab's window stands alone where the pointer
+/// is, or joins the window whose strip is there; else it takes its new
+/// place in the strip.
+fn drop_tab(d: &TabDrag, count: usize, windows: &[isize], window: &Window) {
+    let origin = window.bounds().origin;
+    let screen = (
+        f64::from(f32::from(origin.x + d.at.x)),
+        f64::from(f32::from(origin.y + d.at.y)),
+    );
+    if d.by().y.abs() > px(TAB_TEAR) || d.by().x.abs() > px(TAB_DRAG_SLOP) {
+        if let Some(into) = crate::native::strip_under(screen, d.window) {
+            crate::tab_group::join(into, d.window, None, true);
+            return;
+        }
+    }
+    if d.torn(count) {
+        let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        // SAFETY: writes the cursor's place to a local.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) };
+        crate::tab_group::detach(d.window, Some(at));
+        return;
+    }
+    let laid: Vec<Bounds<Pixels>> = TAB_CELLS.with(|c| c.borrow().iter().map(|b| b.get()).collect());
+    let to = d.landing(&laid);
+    if to != d.from
+        && let Some(&neighbour) = windows.get(to)
+    {
+        let group = crate::tab_group::group_of(d.window);
+        if let Some(dest) = group.iter().position(|w| *w == neighbour) {
+            crate::tab_group::move_to(d.window, dest);
+        }
+    }
+}
+
+/// Closes the tab of window `w`, as its close button does (a tab with
+/// unsaved edits comes forward first, so its question shows).
+fn close_tab(w: isize) {
+    crate::native::request_close(&crate::native::NativeWindow::from_hwnd(w));
+}
+
+/// A tab's menu (macOS's): Rename…, Close Tab, Close Other Tabs, Move Tab
+/// Left / Right, Move Tab to New Window.
+fn tab_menu(w: isize, own: isize, at: Point<Pixels>, window: &Window) {
+    let items = vec![
+        row(0, "Rename…", false, false),
+        row(usize::MAX, "", false, true),
+        row(1, "Close Tab", false, false),
+        row(2, "Close Other Tabs", false, false),
+        row(usize::MAX, "", false, true),
+        row(3, "Move Tab Left", false, false),
+        row(4, "Move Tab Right", false, false),
+        row(5, "Move Tab to New Window", false, false),
+    ];
+    crate::popup_menu::show(
+        window.window_handle(),
+        items,
+        crate::popup_menu::Anchor::Point(at),
+        move |choice, _| match choice {
+            Some(0) => {
+                if w != own {
+                    crate::tab_group::select(w);
+                }
+                crate::native::route(w, "renameProject");
+            }
+            Some(1) => close_tab(w),
+            Some(2) => {
+                for other in crate::tab_group::group_of(w).into_iter().filter(|o| *o != w) {
+                    close_tab(other);
+                }
+            }
+            Some(3) => crate::tab_group::move_by(w, -1),
+            Some(4) => crate::tab_group::move_by(w, 1),
+            Some(5) => crate::tab_group::detach(w, None),
+            _ => {}
+        },
+    );
 }
 
 /// Liquid Glass on the bar: lifted by a soft shadow, its rim catching the

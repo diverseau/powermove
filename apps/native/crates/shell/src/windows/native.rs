@@ -171,9 +171,79 @@ pub fn live_window_ids() -> Vec<u64> {
 pub fn restore_tab_index(id: u64, index: usize) {
     RESTORE_TAB_INDEX.with(|m| m.borrow_mut().insert(id, index));
 }
-/// Tabs join their leader's window on Windows as windows of their own for
-/// now: the strip that shows them is drawn by the toolbar.
-pub(crate) fn join_restored_tab(_leader: u64, _member: u64) {}
+/// A restored tab joins its leader's group at its saved place, hidden
+/// behind the tab that shows (the front one is brought forward after).
+pub(crate) fn join_restored_tab(leader: u64, member: u64) {
+    let (Some(lead), Some(own)) = (host_of_session(leader), host_of_session(member)) else {
+        return;
+    };
+    let (lead, own) = (lead.borrow().window.hwnd(), own.borrow().window.hwnd());
+    let index_of = |id: u64| RESTORE_TAB_INDEX.with(|m| m.borrow().get(&id).copied().unwrap_or(0));
+    let mine = index_of(member);
+    let before = crate::tab_group::group_of(lead)
+        .into_iter()
+        .filter_map(host_of_hwnd)
+        .filter(|h| index_of(h.borrow().session_id.get()) <= mine)
+        .count();
+    crate::tab_group::join(lead, own, Some(before), false);
+}
+fn host_of_session(id: u64) -> Option<Rc<RefCell<Host>>> {
+    hosts().into_iter().find(|h| h.borrow().session_id.get() == id)
+}
+fn host_of_hwnd(hwnd: isize) -> Option<Rc<RefCell<Host>>> {
+    hosts().into_iter().find(|h| h.borrow().window.hwnd() == hwnd)
+}
+/// A tab in the strip: its window, title, edited state, and whether its
+/// window shows a project (Home is never a tab).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub window: isize,
+    pub title: String,
+    pub edited: bool,
+}
+/// The tabs of `hwnd`'s group, in order (Tabs mode, more than one project).
+pub fn strip_tabs(hwnd: isize) -> Vec<Tab> {
+    if !crate::tabs_mode() {
+        return Vec::new();
+    }
+    let tabs: Vec<Tab> = crate::tab_group::group_of(hwnd)
+        .into_iter()
+        .filter_map(|w| {
+            let host = host_of_hwnd(w)?;
+            let host = host.borrow();
+            let chrome = host.chrome.borrow();
+            let title = chrome.document.0.clone();
+            (!title.is_empty() && title != "Home").then(|| Tab {
+                window: w,
+                title,
+                edited: chrome.edited,
+            })
+        })
+        .collect();
+    if tabs.len() > 1 { tabs } else { Vec::new() }
+}
+/// Sends `name` to the editor window `hwnd`, as its own chrome would.
+pub fn route(hwnd: isize, name: &str) {
+    if let Some(host) = host_of_hwnd(hwnd) {
+        host.borrow().send_command(name, vec![]);
+    }
+}
+/// The editor window whose tab strip lies under `at` (screen points), other
+/// than those of `from`'s group: a torn-off tab let go there joins it.
+pub fn strip_under(at: (f64, f64), from: isize) -> Option<isize> {
+    let ours = crate::tab_group::group_of(from);
+    hosts().into_iter().find_map(|host| {
+        let host = host.borrow();
+        let w = host.window.hwnd();
+        let [x, y, width, _] = host.frame.get();
+        let strip = host.tokens.metrics.toolbar as f64;
+        (!ours.contains(&w)
+            && host.window.is_visible()
+            && (x..x + width).contains(&at.0)
+            && (y..y + strip).contains(&at.1))
+        .then_some(w)
+    })
+}
 /// Brings the restored window `id` in front.
 pub fn bring_session_window(id: u64) {
     let window = WINDOW_IDS.with(|m| {
@@ -711,8 +781,13 @@ impl Host {
         _path: Option<&std::path::Path>,
     ) {
         let mut chrome = self.chrome.borrow_mut();
+        let changed = chrome.document.0 != title || chrome.edited != edited;
         chrome.document = (title.into(), subtitle.into());
         chrome.edited = edited;
+        // Its tab in the strip of the window its group shows reads anew.
+        if changed && crate::tab_group::group_of(self.window.hwnd()).len() > 1 {
+            defer(|cx| cx.refresh_windows());
+        }
     }
     pub fn sync_tabs(&self) {}
     pub fn set_pages(&self, pages: Vec<(String, String)>, shown: Option<usize>) {
@@ -868,7 +943,11 @@ impl Host {
             .place(self.viewer_rect.get(), w.scale_factor() as f64, &self.viewer_crop);
     }
     pub(crate) fn note_frame(&self, w: &gpui::Window) {
-        self.frame.set(frame_of(w));
+        let frame = frame_of(w);
+        // The shown tab moved or resized: its hidden tabs follow.
+        if self.frame.replace(frame) != frame {
+            crate::tab_group::follow(self.window.hwnd());
+        }
         self.fullscreen.set(w.is_fullscreen());
         let active = w.is_window_active();
         self.key.set(active);
@@ -897,6 +976,10 @@ impl Host {
             .collect()
     }
     pub fn tab_index(&self) -> usize {
+        let group = crate::tab_group::group_of(self.window.hwnd());
+        if group.len() > 1 {
+            return group.iter().position(|w| *w == self.window.hwnd()).unwrap_or(0);
+        }
         RESTORE_TAB_INDEX.with(|m| {
             m.borrow()
                 .get(&self.session_id.get())
@@ -905,7 +988,11 @@ impl Host {
         })
     }
     pub fn tab_leader(&self) -> Option<u64> {
-        None
+        let first = *crate::tab_group::group_of(self.window.hwnd()).first()?;
+        if first == self.window.hwnd() {
+            return None;
+        }
+        host_of_hwnd(first).map(|h| h.borrow().session_id.get())
     }
     pub fn apply_frame(&self, frame: [f64; 4], fullscreen: bool) {
         self.frame.set(frame);
@@ -914,9 +1001,20 @@ impl Host {
     pub fn cascade_from(&self, from: [f64; 4]) {
         self.frame.set([from[0] + 24., from[1] + 24., from[2], from[3]]);
     }
-    pub fn join_tabs(&self, _leader: u64) {}
+    /// A new tab of `leader`'s group (New Tab, a project opened in Tabs
+    /// mode): it shows in the leader's frame once its window is up.
+    pub fn join_tabs(&self, leader: u64) {
+        let own = self.window.hwnd();
+        crate::defer(move |_| {
+            if let Some(lead) = host_of_session(leader) {
+                let lead = lead.borrow().window.hwnd();
+                crate::tab_group::join(lead, own, None, true);
+            }
+        });
+    }
     pub fn tab_info(&self) -> (usize, bool) {
-        (1, false)
+        let count = crate::tab_group::group_of(self.window.hwnd()).len();
+        (count, count > 1)
     }
     pub fn publish_menu_state(&self, state: &MenuState) {
         *self.menu_state.borrow_mut() = Some(state.clone());
@@ -1251,6 +1349,19 @@ impl Host {
                 });
                 true
             }
+            "nextTab" | "previousTab" => {
+                crate::tab_group::step(self.window.hwnd(), if name == "nextTab" { 1 } else { -1 });
+                true
+            }
+            "moveTabToNewWindow" => {
+                crate::tab_group::detach(self.window.hwnd(), None);
+                true
+            }
+            "mergeAllWindows" => {
+                let all: Vec<isize> = hosts().iter().map(|h| h.borrow().window.hwnd()).collect();
+                crate::tab_group::merge(self.window.hwnd(), &all);
+                true
+            }
             _ => false,
         }
     }
@@ -1298,6 +1409,8 @@ impl Host {
 
 impl Drop for Host {
     fn drop(&mut self) {
+        // A closed tab: its neighbour shows in its place.
+        crate::tab_group::leave(self.window.hwnd(), false);
         let id = self.window_id;
         HOSTS.with(|h| h.borrow_mut().remove(&id));
         WINDOW_IDS.with(|m| m.borrow_mut().remove(&id));
@@ -1483,6 +1596,11 @@ pub fn bring_forward(window: &NativeWindow) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
     };
+    // A background tab comes forward in its group's frame.
+    if crate::tab_group::group_of(window.hwnd()).len() > 1 && !window.is_visible() {
+        crate::tab_group::select(window.hwnd());
+        return;
+    }
     let hwnd = window.hwnd() as *mut core::ffi::c_void;
     // SAFETY: plain window calls on a handle of this process.
     unsafe {
@@ -1490,12 +1608,9 @@ pub fn bring_forward(window: &NativeWindow) {
         SetForegroundWindow(hwnd);
     }
 }
-/// Windows has no window tabs: the window is shown, as its tab would be
-/// selected on macOS.
+/// Selects the window's tab in its group (a lone window just shows).
 pub fn show_in_tab_group(window: &NativeWindow) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNA, ShowWindow};
-    // SAFETY: a plain window call on a handle of this process.
-    unsafe { ShowWindow(window.hwnd() as *mut core::ffi::c_void, SW_SHOWNA) };
+    crate::tab_group::select(window.hwnd());
 }
 /// An editor window that shows a sheet, the front one first, with the sheet
 /// (known on Windows by its window).
@@ -1618,8 +1733,9 @@ pub fn resize_from_top(w: &gpui::Window, height: f32, tallest: f32, _cx: &mut gp
         );
     }
 }
-/// Tabs or separate windows (Settings › General): Windows shows each
-/// editor as its own window either way; the choice is kept.
+/// Tabs or separate windows (Settings › General): projects opened from now
+/// on join the front window's tab group (`crate::tab_group`) or open in
+/// windows of their own.
 pub fn apply_tabs_mode(tabs: bool) {
     crate::set_tabs_mode(tabs);
 }

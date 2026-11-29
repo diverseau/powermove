@@ -150,6 +150,9 @@ pub mod canvas_text;
 #[path = "windows/spelling.rs"]
 pub mod spelling;
 #[cfg(windows)]
+#[path = "windows/tab_group.rs"]
+pub mod tab_group;
+#[cfg(windows)]
 #[path = "windows/picker_menu.rs"]
 pub mod picker_menu;
 #[cfg(windows)]
