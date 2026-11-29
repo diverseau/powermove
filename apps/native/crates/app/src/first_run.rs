@@ -36,7 +36,11 @@ use std::{
     time::Duration,
 };
 
+#[cfg(not(windows))]
 const APPLICATION_SUPPORT: &str = "Library/Application Support";
+/// The roaming application data folder, where Windows apps keep theirs.
+#[cfg(windows)]
+const APPLICATION_SUPPORT: &str = "AppData/Roaming";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {

@@ -392,6 +392,15 @@ mod profile_guard_tests {
 fn main() -> Result<()> {
     #[cfg(windows)]
     console::share();
+    // Windows keeps no HOME; the code that finds the profile, exports and
+    // the rest reads it, so it is the account's home folder from here on.
+    #[cfg(windows)]
+    if std::env::var_os("HOME").is_none_or(|h| h.is_empty())
+        && let Some(home) = pm_os::dirs::home()
+    {
+        // SAFETY: single-threaded here; nothing has read the environment yet.
+        unsafe { std::env::set_var("HOME", home) };
+    }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // First, before anything is opened: a development build never starts
     // without a profile of its own (`profile_refusal`).
