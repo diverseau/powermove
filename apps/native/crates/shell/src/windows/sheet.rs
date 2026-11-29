@@ -403,9 +403,26 @@ impl Render for AlertView {
                     ),
                 ))
             });
-        div()
+        // The window takes the alert's laid-out height: its text wraps as
+        // shaped, which the estimate it opened at can miss.
+        let measure = canvas(
+            |bounds, window, _| {
+                let height = f32::from(bounds.size.height).ceil();
+                let shown = window.viewport_size();
+                if (f32::from(shown.height) - height).abs() > 0.5 {
+                    window.resize(size(shown.width, px(height)));
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let column = div()
             .track_focus(&self.focus)
-            .size_full()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
             .flex()
             .flex_col()
             .items_center()
@@ -478,7 +495,7 @@ impl Render for AlertView {
                                     "checkmark",
                                     10.,
                                     crate::symbol::Weight::Semibold,
-                                    c.accent_text,
+                                    c.selected_text,
                                     window,
                                 ))
                             }),
@@ -498,5 +515,7 @@ impl Render for AlertView {
                     .when(!side_by_side(&self.spec), |d| d.flex_col())
                     .children(buttons),
             )
+            .child(measure);
+        div().size_full().bg(rgb(c.floating)).child(column)
     }
 }

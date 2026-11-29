@@ -1463,15 +1463,26 @@ fn chooser_choices(spec: &crate::ChooserSpec) -> Vec<Choice> {
 }
 
 /// A popover's frame (the Agent popover, undo's confirmation): rounded by
-/// the system's own corner, its shadow from DWM. Its glass is the drawn
-/// material's; the frame only rounds and lifts it.
-pub fn popover_frame(w: &gpui::Window, _t: &Tokens) {
-    round_corners(w);
+/// the system's own corner, its shadow from DWM, over the material macOS
+/// gives a popover (`Popover`, appearance-based).
+pub fn popover_frame(w: &gpui::Window, t: &Tokens) {
+    window_backdrop(w, t);
 }
-/// A window over the native material (the panel library, Settings): the
-/// system's rounded corners; the material is drawn by its content.
-pub fn window_backdrop(w: &gpui::Window, _t: &Tokens) {
+/// A window over the behind-window material (the editor, the panel
+/// library, Settings), as macOS's `UnderWindowBackground`: AppKit's
+/// backdrop chain under its content (`backdrop`), which tints it with
+/// `Tokens::ground`; none under Reduce Transparency. The system's rounded
+/// corners.
+pub fn window_backdrop(w: &gpui::Window, t: &Tokens) {
     round_corners(w);
+    let Some(native) = NativeWindow::of(w) else {
+        return;
+    };
+    let material = (!t.accessibility.reduce_transparency)
+        .then(|| crate::backdrop::Material::for_scheme(t.scheme));
+    if let Err(error) = crate::backdrop::set(native.hwnd(), material) {
+        eprintln!("pm-shell: the window's material could not be set: {error}");
+    }
 }
 fn round_corners(w: &gpui::Window) {
     use windows_sys::Win32::Graphics::Dwm::{

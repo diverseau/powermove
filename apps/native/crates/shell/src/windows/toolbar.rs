@@ -64,12 +64,14 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
         let host = host.clone();
         Rc::new(move |name: &str, args| host.borrow().send_command(name, args))
     };
+    // On Home or a page the document's controls step aside; the strip
+    // stays (macOS's `restyle_aside`).
+    let aside = chrome.home || chrome.pages.1.is_some();
     let centre = div()
         .flex()
         .items_center()
         .gap(px(ITEM_GAP))
-        .child(tools(&t, &chrome, &send, window))
-        .child(add(&t, &send, window));
+        .when(!aside, |d| d.child(tools(&t, &chrome, &send, window)).child(add(&t, &send, window)));
     let mut trailing = div().flex().items_center().gap(px(ITEM_GAP));
     if let Some(task) = chrome.task.as_ref().filter(|task| !task.title.is_empty()) {
         trailing = trailing.child(task_pill(&t, task)).child(div().w(px(ITEM_GAP)));
@@ -85,11 +87,13 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
             window,
         ));
     }
-    trailing = trailing
-        .child(export(&t, &chrome, &send, window))
-        .child(div().w(px(ITEM_GAP)))
-        .child(icon_item(&t, "panelLibrary", "square.grid.2x2", "Panels", false, &send, window))
-        .child(icon_item(&t, "settings", "gearshape", "Settings", false, &send, window));
+    if !aside {
+        trailing = trailing
+            .child(export(&t, &chrome, &send, window))
+            .child(div().w(px(ITEM_GAP)))
+            .child(icon_item(&t, "panelLibrary", "square.grid.2x2", "Panels", false, &send, window));
+    }
+    trailing = trailing.child(icon_item(&t, "settings", "gearshape", "Settings", false, &send, window));
     div()
         .id("pm-toolbar")
         .absolute()

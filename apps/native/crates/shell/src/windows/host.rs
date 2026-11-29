@@ -264,7 +264,7 @@ fn open_editor_window(
         WindowOptions::new()
             .show(visible)
             .focus(focus)
-            .windows_window_background(WindowsWindowBackground::Blurred)
+            .windows_window_background(WindowsWindowBackground::Transparent)
             // Content runs under the drawn toolbar (no system caption), so
             // the window's backdrop continues behind it.
             .titlebar(Some(TitlebarOptions {
@@ -279,6 +279,7 @@ fn open_editor_window(
         move |window, cx| {
             window.set_window_title("Untitled");
             let (host, rx) = native::Host::install(window, t.clone(), cx);
+            native::window_backdrop(window, &t);
             if !visible {
                 host.borrow().smoke_validate();
             }

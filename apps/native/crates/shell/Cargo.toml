@@ -22,6 +22,23 @@ gpui_windows = { package = "gpui_ce_windows", path = "../../vendor/gpui-ce/crate
 pm-os = { path = "../os" }
 gpui_elements = { package = "gpui_ce_elements", path = "../../vendor/gpui-ce/crates/gpui_elements" }
 windows-registry = "0.6"
+# The behind-window materials (windows/backdrop.rs): Windows.UI.Composition
+# over the host backdrop, with Direct2D effects.
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Graphics_Effects",
+    "System",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
+    "Win32_System_WinRT_Graphics_Direct2D",
+    "Win32_UI_HiDpi",
+] }
+windows-core = "0.62"
+windows-numerics = "0.3"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

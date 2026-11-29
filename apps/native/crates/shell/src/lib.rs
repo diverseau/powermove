@@ -153,6 +153,9 @@ pub mod picker_menu;
 #[path = "windows/toolbar.rs"]
 pub mod toolbar;
 #[cfg(windows)]
+#[path = "windows/backdrop.rs"]
+pub mod backdrop;
+#[cfg(windows)]
 #[path = "windows/transport.rs"]
 pub mod transport;
 #[cfg(windows)]
