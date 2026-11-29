@@ -300,6 +300,22 @@ impl NativeWindow {
         // SAFETY: plain queries; a stale handle answers false.
         unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
     }
+    /// Whether the app's active window is this one or one it owns (its
+    /// sheet, the Agent popover, the colour panel): the window still looks
+    /// active then, as a main window does on macOS while its panel is key.
+    pub fn holds_keys(&self) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetWindow};
+        // SAFETY: plain queries up the owner chain; it ends at a null owner.
+        let mut at = unsafe { GetActiveWindow() } as isize;
+        while at != 0 {
+            if at == self.hwnd {
+                return true;
+            }
+            at = unsafe { GetWindow(at as _, GW_OWNER) } as isize;
+        }
+        false
+    }
 }
 
 /// The `NSWindow` calls shared code makes, with their Win32 meaning, so a
@@ -1363,6 +1379,13 @@ thread_local! {
 /// app's does, as AppKit's `NSApplicationDidBecomeActiveNotification` and
 /// `…DidResignActive…`.
 pub fn app_activity() -> async_channel::Receiver<bool> {
+    let (tx, rx) = async_channel::unbounded();
+    ACTIVITY.with(|a| a.borrow_mut().push(tx));
+    watch_foreground();
+    rx
+}
+/// Main thread: installs the foreground hook behind [`app_activity`] once.
+pub(crate) fn watch_foreground() {
     use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EVENT_SYSTEM_FOREGROUND, GetWindowThreadProcessId, WINEVENT_OUTOFCONTEXT,
@@ -1380,7 +1403,13 @@ pub fn app_activity() -> async_channel::Receiver<bool> {
         // SAFETY: a window handle from the event; the pid is written to a local.
         unsafe { GetWindowThreadProcessId(window, &mut pid) };
         let ours = pid == std::process::id();
-        if ours != ACTIVE.with(|a| a.replace(ours)) {
+        let was = ACTIVE.with(|a| a.replace(ours));
+        // A window of ours came forward or went back: the editors redraw,
+        // since one may look active through a window it owns.
+        if ours || was {
+            defer(|cx| cx.refresh_windows());
+        }
+        if ours != was {
             ACTIVITY.with(|a| {
                 a.borrow_mut().retain(|tx| {
                     let _ = tx.try_send(ours);
@@ -1389,13 +1418,10 @@ pub fn app_activity() -> async_channel::Receiver<bool> {
             });
         }
     }
-    let (tx, rx) = async_channel::unbounded();
-    let first = ACTIVITY.with(|a| {
-        let mut a = a.borrow_mut();
-        a.push(tx);
-        a.len() == 1
-    });
-    if first {
+    thread_local! {
+        static HOOKED: Cell<bool> = const { Cell::new(false) };
+    }
+    if !HOOKED.with(|h| h.replace(true)) {
         // SAFETY: an out-of-context hook delivered on this thread's message
         // loop, kept for the process.
         unsafe {
@@ -1410,7 +1436,6 @@ pub fn app_activity() -> async_channel::Receiver<bool> {
             );
         }
     }
-    rx
 }
 /// Main thread: a message each time Powermove becomes the active app.
 pub fn app_activations() -> async_channel::Receiver<()> {

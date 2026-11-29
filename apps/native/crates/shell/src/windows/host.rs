@@ -66,6 +66,7 @@ fn launch(
     }
     app.run(move |cx| {
         native::set_app(cx);
+        native::watch_foreground();
         if let Some(open_urls) = open_urls {
             cx.spawn(async move |cx| {
                 while let Ok(urls) = urls_rx.recv().await {

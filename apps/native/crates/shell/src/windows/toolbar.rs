@@ -115,9 +115,11 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) -> A
         ring: t.colors.focus,
     };
     let chrome = chrome.borrow();
-    // A menu open from the bar (or a region pick over the window) takes
-    // the keys, not the window's look.
+    // A menu open from the bar (or a region pick over the window), or a
+    // window it owns (a sheet, the Agent popover), takes the keys, not the
+    // window's look.
     let active = window.is_window_active()
+        || crate::native::NativeWindow::of(window).is_some_and(|n| n.holds_keys())
         || crate::popup_menu::is_open()
         || crate::picker_menu::is_open()
         || crate::region_pick::is_open();
