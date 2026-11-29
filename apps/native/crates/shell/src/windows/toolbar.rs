@@ -59,9 +59,12 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
         (h.tokens.clone(), h.chrome.clone())
     };
     let chrome = chrome.borrow();
-    // A menu open from the bar takes the keys, not the window's look.
-    let active =
-        window.is_window_active() || crate::popup_menu::is_open() || crate::picker_menu::is_open();
+    // A menu open from the bar (or a region pick over the window) takes
+    // the keys, not the window's look.
+    let active = window.is_window_active()
+        || crate::popup_menu::is_open()
+        || crate::picker_menu::is_open()
+        || crate::region_pick::is_open();
     let send: Send = {
         let host = host.clone();
         Rc::new(move |name: &str, args| host.borrow().send_command(name, args))

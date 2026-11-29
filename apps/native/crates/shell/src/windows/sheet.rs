@@ -197,6 +197,9 @@ pub fn view<V: Render + 'static>(
 /// back), without GPUI's `activate`, whose synthetic Alt would read as the
 /// menu bar's.
 fn take_keys(handle: AnyWindowHandle, cx: &mut App) {
+    if gpui_windows::background() {
+        return;
+    }
     // Once it is on screen: a window not yet shown cannot come forward.
     let _ = handle.update(cx, |_, window, _| {
         window.on_next_frame(|window, _| {

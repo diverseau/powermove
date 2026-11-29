@@ -561,9 +561,21 @@ impl WindowsWindow {
         this.state.border_offset.update(hwnd)?;
         let placement =
             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
+        if background() {
+            let cloak: windows::core::BOOL = true.into();
+            unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAK,
+                    &cloak as *const _ as *const _,
+                    std::mem::size_of_val(&cloak) as u32,
+                )
+                .log_err();
+            }
+        }
         if params.show {
             let mut placement = placement;
-            if !params.focus {
+            if !params.focus || background() {
                 placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
             }
             unsafe { SetWindowPlacement(hwnd, &placement)? };
@@ -831,7 +843,7 @@ impl PlatformWindow for WindowsWindow {
     }
 
     fn activate(&self, token: Option<&str>) -> bool {
-        if token.is_some() {
+        if token.is_some() || background() {
             return false;
         }
         let hwnd = self.0.hwnd;

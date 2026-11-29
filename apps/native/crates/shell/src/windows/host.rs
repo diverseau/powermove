@@ -496,6 +496,56 @@ pub(crate) fn review_pointer(name: &str, window: &mut Window, cx: &mut App) -> b
     }
     true
 }
+/// Development builds: `key:ctrl-enter` presses a key and `type:text` types
+/// into the app's window in front (top of the z-order), as GPUI input, so a
+/// review reaches a sheet's or a menu's keys without the real keyboard.
+fn review_keys(name: &str, cx: &mut App) {
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible},
+    };
+    let mut ours = vec![];
+    for handle in cx.windows() {
+        if let Ok(Some(native)) = handle.update(cx, |_, w, _| native::NativeWindow::of(w)) {
+            ours.push((native.hwnd(), handle));
+        }
+    }
+    unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> i32 {
+        // SAFETY: `list` is the Vec below, alive for the enumeration.
+        unsafe {
+            if IsWindowVisible(hwnd) != 0 {
+                (*(list as *mut Vec<isize>)).push(hwnd as isize);
+            }
+        }
+        1
+    }
+    let mut order: Vec<isize> = vec![];
+    // SAFETY: a callback that only pushes into `order`.
+    unsafe { EnumWindows(Some(collect), &mut order as *mut Vec<isize> as LPARAM) };
+    let Some(front) = order
+        .iter()
+        .find_map(|h| ours.iter().find(|(o, _)| o == h).map(|(_, w)| *w))
+    else {
+        return;
+    };
+    let strokes: Vec<Keystroke> = if let Some(key) = name.strip_prefix("key:") {
+        Keystroke::parse(key).into_iter().collect()
+    } else {
+        name["type:".len()..]
+            .chars()
+            .map(|c| Keystroke {
+                modifiers: Modifiers::default(),
+                key: c.to_lowercase().to_string(),
+                key_char: Some(c.to_string()),
+            })
+            .collect()
+    };
+    let _ = front.update(cx, |_, window, cx| {
+        for stroke in strokes {
+            window.dispatch_keystroke(stroke, cx);
+        }
+    });
+}
 fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &mut App) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let Some(names) = std::env::var("PM_NATIVE_REVIEW_OPEN")
@@ -513,6 +563,17 @@ fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &m
                     .timer(std::time::Duration::from_secs(wait))
                     .await;
                 wait = 3;
+                // `wait:N` spaces the next step N seconds out.
+                if let Some(seconds) = name.strip_prefix("wait:") {
+                    wait = seconds.parse().unwrap_or(1);
+                    continue;
+                }
+                // Keys go to the app's window in front (a sheet, a menu).
+                if name.starts_with("key:") || name.starts_with("type:") {
+                    let _ = cx.update(|cx| review_keys(name, cx));
+                    wait = 1;
+                    continue;
+                }
                 // Synthetic pointer input goes into the window as GPUI
                 // events (`review_pointer`).
                 if handle

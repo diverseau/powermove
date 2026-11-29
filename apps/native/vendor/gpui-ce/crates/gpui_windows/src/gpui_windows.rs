@@ -39,6 +39,6 @@ pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
 pub use platform::WindowsPlatform;
-pub use util::{appearance_override, set_appearance_override};
+pub use util::{appearance_override, background, set_appearance_override};
 
 pub(crate) use windows::Win32::Foundation::HWND;

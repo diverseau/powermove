@@ -34,7 +34,10 @@ the zooms have no system cursor and show the arrow until they get their own);
 taken at creation predates a dialog's frame, so a sheet fitting itself came
 out short); the text system's fallback families add Segoe UI Symbol, which
 has the shapes and arrows (`▸`, `⌘`, `⇧`) the app's text uses and the other
-fallbacks lack.
+fallbacks lack; development builds started with `PM_NATIVE_BACKGROUND=1`
+(`background()`) cloak every window and never activate one or bring one
+forward, so tests can drive and capture the app while the person keeps
+using the computer.
 
 P-LAYERS (Windows): a window's DirectComposition tree is a root container
 with GPUI's swap-chain visual on top, so an app can put its own visuals under

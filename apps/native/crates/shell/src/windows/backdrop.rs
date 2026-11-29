@@ -288,6 +288,11 @@ impl Composition {
 /// covers the whole window. Unchanged, nothing is touched; `None` for the
 /// material removes it (Reduce Transparency).
 fn show(hwnd: isize, material: Option<Material>, regions: Option<&[Region]>) -> Result<()> {
+    // A background test run (`gpui_windows::background`) shows nothing on
+    // screen: the host backdrop would show what is (the person's windows).
+    if gpui_windows::background() {
+        return Ok(());
+    }
     COMPOSITION.with(|c| {
         let mut c = c.borrow_mut();
         if c.is_none() {

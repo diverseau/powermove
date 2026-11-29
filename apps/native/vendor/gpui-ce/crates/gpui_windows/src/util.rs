@@ -220,3 +220,15 @@ pub(crate) fn system_appearance() -> Result<WindowAppearance> {
 fn is_color_light(color: &Color) -> bool {
     ((5 * color.G as u32) + (2 * color.R as u32) + color.B as u32) > (8 * 128)
 }
+
+/// Powermove (P-WINDOWS): development builds started with
+/// `PM_NATIVE_BACKGROUND=1` run out of sight, for tests while the person
+/// uses the computer: every window is cloaked (DWM still draws it, for a
+/// capture, but it is not on screen and takes no input) and none is ever
+/// brought forward or activated.
+pub fn background() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        cfg!(debug_assertions) && std::env::var("PM_NATIVE_BACKGROUND").as_deref() == Ok("1")
+    })
+}

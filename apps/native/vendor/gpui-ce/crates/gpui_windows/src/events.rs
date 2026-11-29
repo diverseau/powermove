@@ -349,7 +349,9 @@ impl WindowsWindowInner {
         if let Some(parent_hwnd) = self.parent_hwnd {
             unsafe {
                 let _ = EnableWindow(parent_hwnd, true);
-                let _ = SetForegroundWindow(parent_hwnd);
+                if !background() {
+                    let _ = SetForegroundWindow(parent_hwnd);
+                }
             }
         }
 
