@@ -233,6 +233,16 @@ pub struct GpuSnapshot {
     pub value: u64,
 }
 
+/// Part of a frame pictured on the GPU for a snapshot transition (Powermove's
+/// wave), on Windows: B8G8R8A8_UNORM, display-encoded sRGB, on the window's
+/// Direct3D 11 device. Its immediate context runs in order, so commands
+/// issued after the snapshot see it drawn; nothing was read back.
+#[cfg(target_os = "windows")]
+pub struct GpuSnapshot {
+    /// The picture, the region's size.
+    pub texture: windows_061::Win32::Graphics::Direct3D11::ID3D11Texture2D,
+}
+
 /// Packed RGB source. Input is premultiplied, top-down, display-encoded sRGB.
 /// RGBA16F is accepted only after the engine's extended-linear → SDR conversion.
 /// The retained Metal objects bridge objc2-metal via +1 ownership, never borrowed raw pointers.

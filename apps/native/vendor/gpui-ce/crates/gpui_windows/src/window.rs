@@ -362,7 +362,13 @@ impl WindowsWindowInner {
                 self.toggle_fullscreen();
             }
             WindowOpenState::Windowed => unsafe {
-                SetWindowPlacement(self.hwnd, &open_status.placement)
+                // Powermove: a window shown later never activates in
+                // background mode (hidden runs), as one shown at creation.
+                let mut placement = open_status.placement;
+                if background() {
+                    placement.showCmd = SW_SHOWNOACTIVATE.0 as u32;
+                }
+                SetWindowPlacement(self.hwnd, &placement)
                     .context("failed to set window placement")?;
             },
         }
@@ -1123,6 +1129,38 @@ impl PlatformWindow for WindowsWindow {
             .borrow_mut()
             .draw(scene, self.state.background_appearance.get())
             .log_err();
+    }
+
+    /// The window's Direct3D 11 device, as `windows` 0.61's `ID3D11Device`
+    /// (the version GPUI's surfaces take textures in).
+    fn gpu_context(&self) -> Option<Box<dyn std::any::Any>> {
+        let device = self.state.renderer.borrow().device()?;
+        // COM interface pointers are ABI-stable across `windows` versions;
+        // the owned clone moves its reference over.
+        let device = unsafe {
+            <windows_061::Win32::Graphics::Direct3D11::ID3D11Device as windows_061::core::Interface>::from_raw(
+                windows::core::Interface::into_raw(device),
+            )
+        };
+        Some(Box::new(device))
+    }
+
+    fn render_region_to_texture(
+        &self,
+        scene: &Scene,
+        region: Bounds<DevicePixels>,
+    ) -> anyhow::Result<GpuSnapshot> {
+        let texture = self.state.renderer.borrow_mut().render_region_to_texture(
+            scene,
+            region,
+            self.state.background_appearance.get(),
+        )?;
+        let texture = unsafe {
+            <windows_061::Win32::Graphics::Direct3D11::ID3D11Texture2D as windows_061::core::Interface>::from_raw(
+                windows::core::Interface::into_raw(texture),
+            )
+        };
+        Ok(GpuSnapshot { texture })
     }
 
     #[cfg(any(test, feature = "test-support"))]

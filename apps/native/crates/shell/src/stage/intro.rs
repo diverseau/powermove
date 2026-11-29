@@ -705,7 +705,10 @@ mod tests {
     #[test]
     fn the_light_pass_draws_a_lit_mark_on_a_clear_ground() {
         let s = super::CueSheet::default();
+        #[cfg(target_os = "macos")]
         let device = metal::Device::system_default().unwrap();
+        #[cfg(windows)]
+        let device = pm_wave::default_device().unwrap();
         let mut r = super::super::light::LightRenderer::new(&device).unwrap();
         for motion in [true, false] {
             let mut l = super::light_at(3.6, &s, motion, (302., 196.), 0.2);
@@ -713,7 +716,12 @@ mod tests {
                 l.mark = 1.;
             }
             let tex = r.render(l).unwrap();
-            let t = &tex.texture;
+            #[cfg(windows)]
+            let (width, px) = tex.read_bgra();
+            #[cfg(target_os = "macos")]
+            let (width, px) = {
+            let t = &tex.0.texture;
+            let tex = &tex.0;
             let d = metal::TextureDescriptor::new();
             d.set_width(t.width());
             d.set_height(t.height());
@@ -749,8 +757,10 @@ mod tests {
                 metal::MTLRegion::new_2d(0, 0, t.width(), t.height()),
                 0,
             );
+            (t.width(), px)
+            };
             let at = |x: u64, y: u64| {
-                let i = ((y * t.width() + x) * 4) as usize;
+                let i = ((y * width + x) * 4) as usize;
                 [px[i + 2], px[i + 1], px[i], px[i + 3]]
             };
             let (top, centre) = (

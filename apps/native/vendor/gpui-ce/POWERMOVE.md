@@ -333,3 +333,15 @@ A window at the status level (25) or above keeps the frame it asks for:
 `constrainFrameRect:toScreen:` returns it unchanged, so Powermove's first-run
 stage covers the whole screen, the menu bar's strip too (AppKit otherwise kept
 the full-screen borderless window under the menu bar).
+
+On Windows the same calls run on Direct3D 11. The window's `gpu_context` is
+its `ID3D11Device` (as `windows` 0.61's, the version surfaces take textures
+in); `render_region_to_texture` draws the snapshot's scene into the back
+buffer without presenting it and copies the region into a new texture (the
+next frame clears and redraws the back buffer before it presents, so the
+snapshot is never seen); `GpuSnapshot` there is the texture alone, since the
+immediate context runs commands in order. `WindowsScreenCaptureFrame::from_texture`
+shows any texture on that device as a surface (the wave's and the stage
+light's frames).
+A window shown after it was opened (`set_visible`) never activates in
+background mode, as one shown at creation.

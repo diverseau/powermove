@@ -193,7 +193,5 @@ pub mod transport;
 #[cfg(windows)]
 #[path = "windows/viewer.rs"]
 pub mod viewer_slot;
-#[cfg(target_os = "macos")]
 pub mod stage;
-#[cfg(target_os = "macos")]
 pub mod wave;

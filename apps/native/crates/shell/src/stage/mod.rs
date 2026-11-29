@@ -14,6 +14,7 @@
 pub mod cue;
 pub mod intro;
 pub mod light;
+#[cfg_attr(windows, path = "../windows/stage_window.rs")]
 pub mod native_window;
 
 use crate::kit::Recipes;
@@ -383,7 +384,7 @@ impl Stage {
             |_, _, _| (),
             move |bounds, _, window, _| {
                 if let Some(texture) = texture {
-                    window.paint_texture(bounds, texture);
+                    texture.paint(window, bounds);
                 }
             },
         )
@@ -890,12 +891,21 @@ pub fn open_stage(
             titlebar: None,
             focus: true,
             show: true,
-            kind: WindowKind::Normal,
+            // Windows: a pop-up is topmost, with no taskbar button (macOS
+            // raises its window's level in `raise`).
+            kind: if cfg!(windows) {
+                WindowKind::PopUp
+            } else {
+                WindowKind::Normal
+            },
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
             display_id: Some(display.id()),
+            #[cfg(target_os = "macos")]
             macos_window_background: MacosWindowBackground::Transparent,
+            #[cfg(windows)]
+            windows_window_background: WindowsWindowBackground::Transparent,
             ..Default::default()
         },
         |window, cx| {
@@ -925,7 +935,39 @@ pub fn open_stage(
         },
     )
 }
+/// Over the taskbar: topmost (a pop-up already), on the whole monitor, its
+/// taskbar's strip too (the veil dims all of it). Never activated here.
+#[cfg(windows)]
+fn raise(window: &Window) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow},
+        UI::WindowsAndMessaging::{HWND_TOPMOST, SWP_NOACTIVATE, SetWindowPos},
+    };
+    let Some(hwnd) = native_window::ns_window(window) else {
+        return;
+    };
+    // SAFETY: this process's window; the info is written to a local.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTOPRIMARY);
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let r = info.rcMonitor;
+            SetWindowPos(
+                hwnd as HWND,
+                HWND_TOPMOST,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOACTIVATE,
+            );
+        }
+    }
+}
 /// Above the menu bar and the Dock, on every Space, without a shadow.
+#[cfg(target_os = "macos")]
 fn raise(window: &Window) {
     use objc2_app_kit::{NSColor, NSView, NSWindowCollectionBehavior};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};

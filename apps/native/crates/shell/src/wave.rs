@@ -9,6 +9,19 @@ pub use pm_wave::{
 use pm_wave::{WaveClock, WaveFrame, WaveRenderer};
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
+/// The frame on screen, kept from reuse while GPUI may draw it: a fenced
+/// Metal texture; on Windows the surface over the renderer's texture, and
+/// the frame itself as its lease.
+#[cfg(target_os = "macos")]
+type Shown = Arc<NativeTexture>;
+#[cfg(windows)]
+type Shown = (WindowsScreenCaptureFrame, Arc<WaveFrame>);
+/// The GPU device the wave draws on (the window's).
+#[cfg(target_os = "macos")]
+type Device = metal::Device;
+#[cfg(windows)]
+type Device = pm_wave::ID3D11Device;
+
 /// An element's source rectangle, measured by `track`, or a local rectangle.
 #[derive(Clone)]
 pub struct WaveSource(Rc<Cell<Option<Bounds<Pixels>>>>);
@@ -68,7 +81,7 @@ pub struct WaveState {
     corner_radius: f64,
     reduced_motion: ReducedMotion,
     renderer: Option<WaveRenderer>,
-    last_frame: Option<Arc<NativeTexture>>,
+    last_frame: Option<Shown>,
     prepare: bool,
     last_tick: Option<Instant>,
     queued: bool,
@@ -229,8 +242,8 @@ impl WaveState {
             let made = match self.warming.take() {
                 Some(rx) => rx.recv().map_err(|e| e.to_string())?,
                 None => {
-                    let device: metal::Device =
-                        device(window).ok_or("no Metal device for the wave")?;
+                    let device: Device =
+                        device(window).ok_or("no GPU device for the wave")?;
                     WaveRenderer::new(&device)
                 }
             };
@@ -297,12 +310,22 @@ impl WaveState {
 
 /// The window's own Metal device; a headless window (offscreen captures)
 /// draws on the system's.
-pub(crate) fn device(window: &Window) -> Option<metal::Device> {
+#[cfg(target_os = "macos")]
+pub(crate) fn device(window: &Window) -> Option<Device> {
     window
         .gpu_context()
-        .and_then(|c| c.downcast::<metal::Device>().ok())
+        .and_then(|c| c.downcast::<Device>().ok())
         .map(|d| *d)
         .or_else(metal::Device::system_default)
+}
+/// The window's own Direct3D 11 device: its frames are drawn by GPUI on
+/// that device, which can sample no other's textures.
+#[cfg(windows)]
+pub(crate) fn device(window: &Window) -> Option<Device> {
+    window
+        .gpu_context()
+        .and_then(|c| c.downcast::<Device>().ok())
+        .map(|d| *d)
 }
 
 /// Two stacked views, frozen only during the wave; the overlay stays live above it.
@@ -363,10 +386,12 @@ impl IntoElement for DistortionWave {
         self
     }
 }
+#[cfg(target_os = "macos")]
 #[derive(Debug)]
 struct FrameLease {
     _frame: WaveFrame,
 }
+#[cfg(target_os = "macos")]
 impl TextureLease for FrameLease {
     fn gpu_completed(&self, _: bool) {}
 }
@@ -528,12 +553,17 @@ impl Element for DistortionWave {
                     let height = f64::from(bounds.size.height);
                     let k = WaveStyle::scale(width, height);
                     let style = s.style.for_size(width, height, s.corner_radius);
+                    #[cfg(target_os = "macos")]
                     fn picture(p: &GpuSnapshot) -> pm_wave::GpuPicture<'_> {
                         pm_wave::GpuPicture {
                             texture: &p.texture,
                             event: &p.event,
                             value: p.value,
                         }
+                    }
+                    #[cfg(windows)]
+                    fn picture(p: &GpuSnapshot) -> pm_wave::GpuPicture<'_> {
+                        pm_wave::GpuPicture { texture: &p.texture }
                     }
                     s.renderer.as_mut().unwrap().prepare_gpu(
                         picture(&from),
@@ -556,7 +586,7 @@ impl Element for DistortionWave {
             if !active && !capture {
                 return None;
             }
-            let result = (|| -> Result<Arc<NativeTexture>, String> {
+            let result = (|| -> Result<Shown, String> {
                 let source = s
                     .source_rect(bounds)
                     .ok_or("source element has not been laid out")?;
@@ -577,16 +607,28 @@ impl Element for DistortionWave {
                 let p = s.progress();
                 let r = s.renderer.as_mut().ok_or("renderer is unavailable")?;
                 let frame = r.render(p, source, width / k, height / k, focus, reduced)?;
-                let texture = frame.texture().to_owned();
-                let event = frame.event.clone();
-                let value = frame.value;
-                NativeTexture::new(
-                    texture,
-                    event,
-                    value,
-                    Arc::new(FrameLease { _frame: frame }),
-                )
-                .map_err(str::to_string)
+                #[cfg(windows)]
+                {
+                    let (w, h) = frame.size();
+                    let surface = WindowsScreenCaptureFrame::from_texture(
+                        frame.texture().clone(),
+                        size(DevicePixels(w as i32), DevicePixels(h as i32)),
+                    );
+                    return Ok((surface, Arc::new(frame)));
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let texture = frame.texture().to_owned();
+                    let event = frame.event.clone();
+                    let value = frame.value;
+                    NativeTexture::new(
+                        texture,
+                        event,
+                        value,
+                        Arc::new(FrameLease { _frame: frame }),
+                    )
+                    .map_err(str::to_string)
+                }
             })();
             match result {
                 Ok(t) => {
@@ -600,7 +642,10 @@ impl Element for DistortionWave {
             }
         });
         if let Some(texture) = texture {
+            #[cfg(target_os = "macos")]
             window.paint_texture(bounds, texture);
+            #[cfg(windows)]
+            window.paint_surface(bounds, texture.0);
         } else if !capture && !active {
             let radius = px(self.state.read(cx).corner_radius as f32);
             let mask = ContentMask {
@@ -648,7 +693,7 @@ impl Element for DistortionWave {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     struct Fixture {

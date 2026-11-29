@@ -2990,9 +2990,12 @@ impl Window {
     /// `paint_snapshot` on the GPU: the region is pictured into a texture
     /// without reading it back or waiting, so a transition prepared from it
     /// costs no stall (the consumer's GPU waits on the snapshot's event).
-    #[cfg(all(
-        target_os = "macos",
-        any(test, feature = "test-support", feature = "frame-capture")
+    #[cfg(any(
+        target_os = "windows",
+        all(
+            target_os = "macos",
+            any(test, feature = "test-support", feature = "frame-capture")
+        )
     ))]
     pub fn paint_snapshot_gpu(
         &mut self,

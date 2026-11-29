@@ -1131,9 +1131,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
 
     /// Pictures `region` of the scene into a GPU texture without reading it
     /// back or waiting (snapshot transitions).
-    #[cfg(all(
-        target_os = "macos",
-        any(test, feature = "headless-support", feature = "frame-capture")
+    #[cfg(any(
+        target_os = "windows",
+        all(
+            target_os = "macos",
+            any(test, feature = "headless-support", feature = "frame-capture")
+        )
     ))]
     fn render_region_to_texture(
         &self,

@@ -24,6 +24,17 @@ impl WindowsScreenCaptureFrame {
         }
     }
 
+    /// Any texture on the window's Direct3D 11 device, shown as a surface
+    /// (Powermove: the wave's frames). B8G8R8A8, premultiplied,
+    /// display-encoded sRGB.
+    pub fn from_texture(texture: ID3D11Texture2D, size: Size<DevicePixels>) -> Self {
+        Self {
+            texture: Arc::new(texture),
+            size,
+            display_time: 0,
+        }
+    }
+
     /// Returns the native texture containing this frame.
     pub fn texture(&self) -> &ID3D11Texture2D {
         &self.texture

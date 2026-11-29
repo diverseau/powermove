@@ -730,6 +730,83 @@ impl DirectXRenderer {
         Ok(())
     }
 
+    /// The device this renderer draws on, while it has one.
+    pub(crate) fn device(&self) -> Option<ID3D11Device> {
+        self.devices.as_ref().map(|d| d.device.clone())
+    }
+
+    /// Draws `scene` without presenting it and copies `region` of it into a
+    /// new texture: a snapshot on the GPU, nothing read back. The next frame
+    /// clears and draws the back buffer whole before it is presented, so the
+    /// snapshot's scene is never seen.
+    pub(crate) fn render_region_to_texture(
+        &mut self,
+        scene: &Scene,
+        region: Bounds<DevicePixels>,
+        background_appearance: WindowBackgroundAppearance,
+    ) -> Result<ID3D11Texture2D> {
+        anyhow::ensure!(
+            !self.skip_draws,
+            "snapshots unavailable while recovering from a lost device"
+        );
+        let (x, y) = (region.origin.x.0.max(0) as u32, region.origin.y.0.max(0) as u32);
+        let (w, h) = (region.size.width.0.max(1) as u32, region.size.height.0.max(1) as u32);
+        anyhow::ensure!(
+            x + w <= self.width && y + h <= self.height,
+            "snapshot outside window"
+        );
+        self.render(scene, background_appearance)?;
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let render_target = resources
+            .render_target
+            .as_ref()
+            .context("render target missing")?;
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: RENDER_TARGET_FORMAT,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let mut texture = None;
+        unsafe {
+            devices
+                .device
+                .CreateTexture2D(&desc, None, Some(&mut texture))?
+        };
+        let texture = texture.context("creating snapshot texture")?;
+        let area = D3D11_BOX {
+            left: x,
+            top: y,
+            front: 0,
+            right: x + w,
+            bottom: y + h,
+            back: 1,
+        };
+        unsafe {
+            devices.device_context.CopySubresourceRegion(
+                &texture,
+                0,
+                0,
+                0,
+                0,
+                render_target,
+                0,
+                Some(&area),
+            );
+        }
+        Ok(texture)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn render_to_image(
         &mut self,

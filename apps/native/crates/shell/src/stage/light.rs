@@ -4,10 +4,33 @@
 //! and the soft light it spills under it, all premultiplied over a clear
 //! ground (the stage's dim is a plain veil under it). The mark is a signed
 //! distance field made once from its outline, on the worker that compiles the
-//! shader; nothing is made or read back per frame.
-use gpui::{NativeTexture, TextureLease, Window};
+//! shader; nothing is made or read back per frame. On Windows the same pass
+//! runs on Direct3D 11 (`light_d3d.rs`, `light.hlsl`).
+use gpui::Window;
+#[cfg(target_os = "macos")]
+use gpui::{Bounds, NativeTexture, Pixels, TextureLease};
+#[cfg(target_os = "macos")]
 use metal::*;
-use std::sync::{Arc, mpsc};
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
+use std::sync::mpsc;
+
+#[cfg(windows)]
+#[path = "light_d3d.rs"]
+mod d3d;
+#[cfg(windows)]
+pub use d3d::{LightRenderer, Picture};
+
+/// A frame of the mark, kept from reuse while it is held.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct Picture(pub(crate) Arc<NativeTexture>);
+#[cfg(target_os = "macos")]
+impl Picture {
+    pub fn paint(&self, window: &mut Window, bounds: Bounds<Pixels>) {
+        window.paint_texture(bounds, self.0.clone());
+    }
+}
 
 /// What one frame of the mark shows (`light.metal`'s `Light`).
 #[repr(C)]
@@ -43,14 +66,18 @@ pub struct Light {
 const DOMAIN: [f32; 4] = [-96., -80., 96., 82.];
 const FIELD: (usize, usize) = (1024, 864);
 
+#[cfg(target_os = "macos")]
 #[derive(Debug)]
 struct Lease(#[allow(dead_code)] Arc<OutputHandle>);
+#[cfg(target_os = "macos")]
 #[derive(Debug)]
 struct OutputHandle;
+#[cfg(target_os = "macos")]
 impl TextureLease for Lease {
     fn gpu_completed(&self, _: bool) {}
 }
 
+#[cfg(target_os = "macos")]
 pub struct LightRenderer {
     queue: CommandQueue,
     event: Event,
@@ -61,6 +88,7 @@ pub struct LightRenderer {
     /// GPUI lets go of it.
     outputs: Vec<((u32, u32), Texture, Arc<OutputHandle>)>,
 }
+#[cfg(target_os = "macos")]
 impl LightRenderer {
     /// Compiles the shader and makes the mark's field (a worker's job).
     pub fn new(device: &DeviceRef) -> Result<Self, String> {
@@ -105,7 +133,7 @@ impl LightRenderer {
     }
     /// The mark for `light` at its size; the texture is free again once
     /// GPUI lets go of it. `None` while every output is still in use.
-    pub fn render(&mut self, mut light: Light) -> Option<Arc<NativeTexture>> {
+    pub fn render(&mut self, mut light: Light) -> Option<Picture> {
         let size = (light.size[0].round() as u32, light.size[1].round() as u32);
         if size.0 == 0 || size.1 == 0 {
             return None;
@@ -167,6 +195,7 @@ impl LightRenderer {
             Arc::new(Lease(handle.clone())),
         )
         .ok()
+        .map(Picture)
     }
 }
 
@@ -177,7 +206,7 @@ pub struct LightState {
     warming: Option<mpsc::Receiver<Result<LightRenderer, String>>>,
     failed: bool,
     /// The last frames: a held picture is drawn once.
-    last: Vec<(Light, Arc<NativeTexture>)>,
+    last: Vec<(Light, Picture)>,
 }
 impl LightState {
     pub fn warm(&mut self, window: &Window) {
@@ -201,7 +230,7 @@ impl LightState {
     }
     /// The mark at `light`; `wait` blocks for a renderer still being made
     /// (captures); a live frame paints nothing until it is ready.
-    pub fn picture(&mut self, light: Light, wait: bool) -> Option<Arc<NativeTexture>> {
+    pub fn picture(&mut self, light: Light, wait: bool) -> Option<Picture> {
         if self.renderer.is_none() {
             let rx = self.warming.as_ref()?;
             let made = if wait {
@@ -454,7 +483,7 @@ mod tests {
         }
     }
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod gpu_cost {
     #[test]
     #[ignore = "measures the GPU; run by hand"]

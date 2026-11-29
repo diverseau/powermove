@@ -131,7 +131,7 @@ struct Pipeline {
 /// All textures are display-encoded sRGB in B8G8R8A8_UNORM, as GPUI draws.
 pub struct WaveRenderer {
     device: ID3D11Device,
-    state: ID3DDeviceContextState,
+    state: Isolated,
     main: Pipeline,
     copy: Pipeline,
     blur: Pipeline,
@@ -150,8 +150,9 @@ pub struct WaveRenderer {
 fn err(e: windows::core::Error) -> String {
     e.message().to_string()
 }
-fn compile(entry: &str, target: &str) -> Result<Vec<u8>, String> {
-    let source = include_str!("wave.hlsl");
+/// HLSL `source`'s `entry` compiled for `target` (`vs_5_0`, `ps_5_0`), with
+/// IEEE strictness: the shaders are ports whose results must not drift.
+pub fn compile(source: &str, entry: &str, target: &str) -> Result<Vec<u8>, String> {
     let entry = std::ffi::CString::new(entry).unwrap();
     let target = std::ffi::CString::new(target).unwrap();
     let mut code: Option<ID3DBlob> = None;
@@ -160,7 +161,7 @@ fn compile(entry: &str, target: &str) -> Result<Vec<u8>, String> {
         D3DCompile(
             source.as_ptr().cast(),
             source.len(),
-            PCSTR(c"wave.hlsl".as_ptr().cast()),
+            PCSTR::null(),
             None,
             None,
             PCSTR(entry.as_ptr().cast()),
@@ -185,6 +186,49 @@ fn compile(entry: &str, target: &str) -> Result<Vec<u8>, String> {
         )),
     }
 }
+/// A device-context state of one's own: work done in it on the immediate
+/// context leaves the state GPUI set there as it was.
+pub struct Isolated(ID3DDeviceContextState);
+impl Isolated {
+    pub fn new(device: &ID3D11Device) -> Result<Self, String> {
+        let device1: ID3D11Device1 = device.cast().map_err(err)?;
+        let mut state = None;
+        unsafe {
+            device1.CreateDeviceContextState(
+                0,
+                &[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0],
+                D3D11_SDK_VERSION,
+                &ID3D11Device::IID,
+                None,
+                Some(&mut state),
+            )
+        }
+        .map_err(err)?;
+        Ok(Self(state.ok_or("no device context state")?))
+    }
+    /// Runs `draw` on `device`'s immediate context in this state, then
+    /// restores the one it found.
+    pub fn run<T>(
+        &self,
+        device: &ID3D11Device,
+        draw: impl FnOnce(&ID3D11DeviceContext) -> T,
+    ) -> Result<T, String> {
+        let ctx = unsafe { device.GetImmediateContext() }.map_err(err)?;
+        let ctx1: ID3D11DeviceContext1 = ctx.cast().map_err(err)?;
+        let mut previous = None;
+        unsafe { ctx1.SwapDeviceContextState(&self.0, Some(&mut previous)) };
+        let result = draw(&ctx);
+        unsafe {
+            // Nothing of ours stays bound: a texture released while bound
+            // would live on in this state until its next use.
+            ctx.ClearState();
+            if let Some(previous) = previous {
+                ctx1.SwapDeviceContextState(&previous, None);
+            }
+        }
+        Ok(result)
+    }
+}
 fn buffer(device: &ID3D11Device, bytes: u32) -> Result<ID3D11Buffer, String> {
     let desc = D3D11_BUFFER_DESC {
         ByteWidth: bytes,
@@ -201,8 +245,8 @@ impl WaveRenderer {
     /// thread, as `pm_shell::wave` does. Device calls are free-threaded.
     pub fn new(device: &ID3D11Device) -> Result<Self, String> {
         let pipeline = |vertex: &str, pixel: &str| -> Result<Pipeline, String> {
-            let vs = compile(vertex, "vs_5_0")?;
-            let ps = compile(pixel, "ps_5_0")?;
+            let vs = compile(include_str!("wave.hlsl"), vertex, "vs_5_0")?;
+            let ps = compile(include_str!("wave.hlsl"), pixel, "ps_5_0")?;
             let (mut v, mut p) = (None, None);
             unsafe {
                 device
@@ -215,19 +259,6 @@ impl WaveRenderer {
                 pixel: p.ok_or("no pixel shader")?,
             })
         };
-        let device1: ID3D11Device1 = device.cast().map_err(err)?;
-        let mut state = None;
-        unsafe {
-            device1.CreateDeviceContextState(
-                0,
-                &[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0],
-                D3D11_SDK_VERSION,
-                &ID3D11Device::IID,
-                None,
-                Some(&mut state),
-            )
-        }
-        .map_err(err)?;
         let sampler = {
             let desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -273,7 +304,7 @@ impl WaveRenderer {
         };
         Ok(Self {
             device: device.clone(),
-            state: state.ok_or("no device context state")?,
+            state: Isolated::new(device)?,
             main: pipeline("wave_vertex", "wave_fragment")?,
             copy: pipeline("wave_vertex", "wave_copy")?,
             blur: pipeline("wave_vertex", "wave_blur")?,
@@ -347,25 +378,14 @@ impl WaveRenderer {
     /// Runs `draw` on the immediate context in the renderer's own state,
     /// restoring the caller's after.
     fn with_context<T>(&self, draw: impl FnOnce(&ID3D11DeviceContext) -> T) -> Result<T, String> {
-        let ctx = unsafe { self.device.GetImmediateContext() }.map_err(err)?;
-        let ctx1: ID3D11DeviceContext1 = ctx.cast().map_err(err)?;
-        let mut previous = None;
-        unsafe {
-            ctx1.SwapDeviceContextState(&self.state, Some(&mut previous));
-            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-            ctx.RSSetState(&self.rasterizer);
-            ctx.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
-        }
-        let result = draw(&ctx);
-        unsafe {
-            // Nothing of ours stays bound: a texture released while bound
-            // would live on in this state until its next use.
-            ctx.ClearState();
-            if let Some(previous) = previous {
-                ctx1.SwapDeviceContextState(&previous, None);
+        self.state.run(&self.device, |ctx| {
+            unsafe {
+                ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                ctx.RSSetState(&self.rasterizer);
+                ctx.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             }
-        }
-        Ok(result)
+            draw(ctx)
+        })
     }
     fn target(ctx: &ID3D11DeviceContext, target: &TextureAllocation) {
         unsafe {

@@ -64,7 +64,6 @@ mod file_coordination;
 mod first_run;
 mod fork_auto_rebase;
 mod sign_in;
-#[cfg_attr(windows, path = "windows/first_run_stage.rs")]
 mod first_run_stage;
 // Development builds only (it draws with `pm_shell::capture_app`); the
 // stage tests run in them.
