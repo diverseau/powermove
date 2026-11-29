@@ -495,6 +495,14 @@ impl WindowsWindowInner {
         lparam: LPARAM,
     ) -> Option<isize> {
         unsafe { SetCapture(handle) };
+        // Powermove (P-WINDOWS): a press in GPUI's own area takes the keys
+        // back from a child window that has them (an extension page's web
+        // view), as a click outside a web view does on macOS.
+        unsafe {
+            if !background() && GetFocus() != handle {
+                let _ = SetFocus(Some(handle));
+            }
+        }
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);

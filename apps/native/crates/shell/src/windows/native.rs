@@ -1043,6 +1043,14 @@ impl Host {
         *self.native_panel_clips.borrow_mut() = geometry.clips.clone();
         *self.native_panel_fades.borrow_mut() = geometry.fades.clone();
     }
+    /// The extension pages follow the panels staged this frame (macOS: in
+    /// the compositor's `present`, with the same closure).
+    pub(crate) fn present_native(&self, w: &gpui::Window) {
+        if let Some(present) = &self.native_present {
+            let size = w.viewport_size();
+            present(f64::from(size.width), f64::from(size.height));
+        }
+    }
     pub fn frame(&self) -> [f64; 4] {
         self.frame.get()
     }

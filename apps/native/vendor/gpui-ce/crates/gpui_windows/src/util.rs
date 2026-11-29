@@ -233,3 +233,55 @@ pub fn background() -> bool {
             && std::env::var("PM_NATIVE_BACKGROUND").as_deref() == Ok("1")
     })
 }
+
+/// Powermove (P-WINDOWS): in a background run, anything that brings a window
+/// of this process forward anyway (a web view focusing itself, a system
+/// dialog) hands the foreground straight back to the window that had it.
+pub(crate) fn guard_foreground() {
+    use std::cell::Cell;
+    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+    thread_local! {
+        /// The last foreground window of another process.
+        static THEIRS: Cell<isize> = const { Cell::new(0) };
+    }
+    unsafe extern "system" fn foreground(
+        _: HWINEVENTHOOK,
+        _: u32,
+        hwnd: HWND,
+        _: i32,
+        _: i32,
+        _: u32,
+        _: u32,
+    ) {
+        let mut pid = 0;
+        // SAFETY: plain queries; a stale handle answers 0.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != std::process::id() {
+            THEIRS.with(|t| t.set(hwnd.0 as isize));
+            return;
+        }
+        let theirs = HWND(THEIRS.with(Cell::get) as _);
+        if !theirs.is_invalid() {
+            log::warn!("background run: a window came forward; giving the foreground back");
+            // SAFETY: this process is the foreground one, so it may set it.
+            unsafe {
+                let _ = SetForegroundWindow(theirs);
+            }
+        }
+    }
+    // SAFETY: a plain query.
+    THEIRS.with(|t| t.set(unsafe { GetForegroundWindow() }.0 as isize));
+    // SAFETY: an out-of-context hook, delivered on this thread's message
+    // loop; it lasts as long as the process.
+    unsafe {
+        SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(foreground),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+    }
+}

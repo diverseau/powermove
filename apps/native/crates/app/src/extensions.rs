@@ -3017,6 +3017,8 @@ impl Controller {
                     self.extensions.panel_snapshots.clone(),
                 );
             }
+            #[cfg(windows)]
+            host.install_in(self.host.borrow().window.hwnd());
             host.set_panel_document_revision(
                 self.published
                     .as_ref()

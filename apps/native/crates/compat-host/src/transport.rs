@@ -31,7 +31,7 @@ impl Channel {
             queue: VecDeque::new(),
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn base(&self) -> String {
         format!("pmcompat://host/{}/", self.token)
     }
@@ -54,8 +54,11 @@ impl Channel {
             return Err(Error::Forbidden);
         }
         let route = parts.next().ok_or(Error::InvalidRequest)?.to_owned();
+        // Windows serves the page itself on the channel (WebView2 lets no
+        // page of an opaque origin reach a custom scheme).
+        let page = cfg!(windows) && route == "page";
         if parts.next().is_some()
-            || !matches!(route.as_str(), "call" | "events" | "canvas" | "font")
+            || !(page || matches!(route.as_str(), "call" | "events" | "canvas" | "font"))
         {
             return Err(Error::InvalidRequest);
         }
@@ -121,7 +124,7 @@ impl Channel {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) fn csp(nonce: &str, trust: &Trust) -> String {
     // Rendering assets retain the manifest's network permission. JS fetch and
     // WebSocket live in V8 and are permission-enforced by the kernel; this page
@@ -135,7 +138,7 @@ pub(crate) fn csp(nonce: &str, trust: &Trust) -> String {
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline' data: blob:{remote}; img-src data: blob:{remote}; font-src pmcompat: data: blob:{remote}; connect-src pmcompat: data: blob:; media-src data: blob:{remote}; object-src 'none'; worker-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     )
 }
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 static DEFAULT_NATIVE_CSS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     crate::native_style::stylesheet(
         &pm_design::Tokens::new(pm_design::Scheme::Light, Default::default()),
@@ -143,7 +146,7 @@ static DEFAULT_NATIVE_CSS: std::sync::LazyLock<String> = std::sync::LazyLock::ne
     )
 });
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) fn page(
     base: &str,
     nonce: &str,
@@ -182,6 +185,15 @@ mod tests {
         ] {
             assert!(c.route(u).is_err(), "{u}");
         }
+    }
+    #[test]
+    fn only_windows_serves_the_page_on_the_channel() {
+        let page = channel().route("pmcompat://host/test-capability/page");
+        assert_eq!(page.is_ok(), cfg!(windows));
+        if cfg!(windows) {
+            assert_eq!(page.unwrap(), ("page".into(), None));
+        }
+        assert!(channel().route("pmcompat://host/other/page").is_err());
     }
     #[test]
     fn query_decodes_without_double_decode() {

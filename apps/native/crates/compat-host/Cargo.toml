@@ -25,6 +25,22 @@ objc2-quartz-core = "0.3.2"
 objc2-core-graphics = "0.3.2"
 block2 = "0.6.2"
 
+# Extension pages on Windows (windows.rs): WebView2, windowed in the
+# editor's window.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
 [[example]]
 name = "offscreen-probe"
 required-features = ["macos-probes"]

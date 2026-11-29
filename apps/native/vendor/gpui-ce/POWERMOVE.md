@@ -38,7 +38,10 @@ fallbacks lack; development builds started with `PM_NATIVE_BACKGROUND=1`
 (`background()`) cloak every window and never activate one or bring one
 forward, so tests can drive and capture the app while the person keeps
 using the computer (release builds too with the `background-mode`
-feature, for performance runs).
+feature, for performance runs), and in such a run a window of the app that
+comes forward anyway (a web view focusing itself) hands the foreground
+straight back (`guard_foreground`); a press in a window's own area takes the
+keys back from a child window that has them (an extension page's WebView2).
 
 P-LAYERS (Windows): a window's DirectComposition tree is a root container
 with GPUI's swap-chain visual on top, so an app can put its own visuals under

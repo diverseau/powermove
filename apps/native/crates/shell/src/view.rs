@@ -3144,6 +3144,8 @@ impl Editor {
                     move |bounds, _, window, _| {
                         if let Some(host) = host {
                             host.borrow().stage_native_panels(&NativePanelGeometry::default());
+                            #[cfg(windows)]
+                            host.borrow().present_native(window);
                         }
                         window.paint_quad(
                             PaintQuad::new(Bounds::new(
@@ -3784,6 +3786,8 @@ impl Editor {
                             // focus from GPUI each frame (AppKit reports them).
                             #[cfg(windows)]
                             host.borrow().note_frame(window);
+                            #[cfg(windows)]
+                            host.borrow().present_native(window);
                         }
                     },
                 )
