@@ -460,6 +460,10 @@ pub struct Host {
     next_token: u64,
     pointer: Cell<(f32, f32)>,
     menu_state: RefCell<Option<MenuState>>,
+    /// The toolbar's keyboard focus: each item's handle by its id, and the
+    /// items in the bar's order as last drawn (`crate::toolbar`).
+    pub(crate) toolbar_focus: RefCell<HashMap<String, gpui::FocusHandle>>,
+    pub(crate) toolbar_order: RefCell<Vec<gpui::FocusHandle>>,
     session_id: Cell<u64>,
 }
 
@@ -546,6 +550,8 @@ impl Host {
             next_token: 0,
             pointer: Cell::new((0., 0.)),
             menu_state: RefCell::new(None),
+            toolbar_focus: RefCell::default(),
+            toolbar_order: RefCell::default(),
             session_id: Cell::new(0),
         }));
         HOSTS.with(|h| h.borrow_mut().insert(window_id, Rc::downgrade(&host)));
@@ -579,6 +585,14 @@ impl Host {
         _cx: &mut gpui::App,
     ) -> bool {
         crate::menu_bar::key_pressed();
+        // A toolbar item with the keyboard presses on Return or Space
+        // (GPUI's keyboard click), never the editor's play.
+        if self.toolbar_focused(window).is_some()
+            && matches!(keystroke.key.as_str(), "enter" | "space")
+            && !keystroke.modifiers.modified()
+        {
+            return false;
+        }
         let chord = chord(keystroke);
         // F10 opens the menu bar, as in every Windows app.
         if chord == "f10" && !self.recording {
@@ -632,9 +646,32 @@ impl Host {
     pub fn focus_canvas(&mut self) {
         self.canvas_focus.set(true);
     }
+    /// macOS moves the keyboard into its `NSToolbar` here; the drawn
+    /// toolbar takes GPUI focus instead (`toolbar_entry`).
     pub fn focus_toolbar(&self, _reverse: bool) -> bool {
-        not_yet("toolbar keyboard focus");
         false
+    }
+    /// Tab past the window's last stop (or Shift-Tab past its first): the
+    /// toolbar's first (or last) item.
+    pub fn toolbar_entry(&self, reverse: bool) -> Option<gpui::FocusHandle> {
+        let order = self.toolbar_order.borrow();
+        if reverse { order.last() } else { order.first() }.cloned()
+    }
+    /// The toolbar item with the keyboard in `window`, by its place.
+    pub fn toolbar_focused(&self, window: &gpui::Window) -> Option<usize> {
+        self.toolbar_order.borrow().iter().position(|h| h.is_focused(window))
+    }
+    /// Tab within the toolbar: the next item (`Some(Some)`), or out of it at
+    /// either end (`Some(None)`); `None` when no item has the keyboard.
+    pub fn toolbar_step(
+        &self,
+        window: &gpui::Window,
+        reverse: bool,
+    ) -> Option<Option<gpui::FocusHandle>> {
+        let at = self.toolbar_focused(window)?;
+        let order = self.toolbar_order.borrow();
+        let next = if reverse { at.checked_sub(1) } else { Some(at + 1) };
+        Some(next.and_then(|i| order.get(i).cloned()))
     }
     pub fn smoke_validate(&self) {}
     pub fn set_home_title(&self) {

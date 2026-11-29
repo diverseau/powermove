@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 use pm_design::Tokens;
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -52,11 +53,66 @@ fn rgba_of(rgb: u32, alpha: f32) -> Rgba {
     gpui::rgba(pm_design::with_alpha(rgb, alpha))
 }
 
+/// The items the keyboard reaches, in the bar's order (macOS's
+/// `toolbar_controls`): Home, the project and its pages, the tools, Add,
+/// Agent, Export, Panels and Settings.
+fn focus_order() -> Vec<String> {
+    let mut ids = vec!["home".to_owned(), "project".to_owned()];
+    ids.extend((0..8).map(|i| format!("page{i}")));
+    ids.extend((0..TOOLS.len()).map(|i| format!("tool{i}")));
+    ids.extend(["add", "agent", "export", "panelLibrary", "settings"].map(str::to_owned));
+    ids
+}
+
+/// The items' keyboard focus as the bar is drawn: each item's handle (kept
+/// by the host across frames) and which items the bar shows now.
+struct Keys {
+    handles: HashMap<String, FocusHandle>,
+    shown: RefCell<Vec<String>>,
+    ring: u32,
+}
+impl Keys {
+    /// `el` as item `id`: it takes the keyboard, and with it from a key
+    /// shows the neutral focus ring round its `radius`.
+    fn item(&self, el: Stateful<Div>, id: &str, radius: f32, window: &Window) -> Stateful<Div> {
+        let Some(handle) = self.handles.get(id) else {
+            return el;
+        };
+        self.shown.borrow_mut().push(id.to_owned());
+        let ring = handle.is_focused(window) && window.last_input_was_keyboard();
+        el.relative().track_focus(handle).when(ring, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(-3.))
+                    .left(px(-3.))
+                    .right(px(-3.))
+                    .bottom(px(-3.))
+                    .rounded(px(radius + 3.))
+                    .border_2()
+                    .border_color(rgb(self.ring)),
+            )
+        })
+    }
+}
+
 /// The toolbar over the top `metrics.toolbar` of `window`.
-pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
+pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window, cx: &mut App) -> AnyElement {
     let (t, chrome) = {
         let h = host.borrow();
         (h.tokens.clone(), h.chrome.clone())
+    };
+    let keys = Keys {
+        handles: {
+            let h = host.borrow();
+            let mut handles = h.toolbar_focus.borrow_mut();
+            for id in focus_order() {
+                handles.entry(id).or_insert_with(|| cx.focus_handle());
+            }
+            handles.clone()
+        },
+        shown: RefCell::default(),
+        ring: t.colors.focus,
     };
     let chrome = chrome.borrow();
     // A menu open from the bar (or a region pick over the window) takes
@@ -76,10 +132,15 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(ITEM_GAP))
-        .when(!aside, |d| d.child(tools(&t, &chrome, &send, window)).child(add(&t, &send, window)));
+        .when(!aside, |d| {
+            d.child(tools(&t, &chrome, &send, &keys, window))
+                .child(add(&t, &send, &keys, window))
+        });
     let mut trailing = div().flex().items_center().gap(px(ITEM_GAP));
     if let Some(task) = chrome.task.as_ref().filter(|task| !task.title.is_empty()) {
-        trailing = trailing.child(task_pill(&t, task)).child(div().w(px(ITEM_GAP)));
+        trailing = trailing
+            .child(task_pill(&t, task))
+            .child(div().w(px(ITEM_GAP)));
     }
     if chrome.agent_button.0 {
         trailing = trailing.child(icon_item(
@@ -89,16 +150,43 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
             "Agent",
             chrome.agent_button.1,
             &send,
+            &keys,
             window,
         ));
     }
     if !aside {
         trailing = trailing
-            .child(export(&t, &chrome, &send, window))
+            .child(export(&t, &chrome, &send, &keys, window))
             .child(div().w(px(ITEM_GAP)))
-            .child(icon_item(&t, "panelLibrary", "square.grid.2x2", "Panels", false, &send, window));
+            .child(icon_item(
+                &t,
+                "panelLibrary",
+                "square.grid.2x2",
+                "Panels",
+                false,
+                &send,
+                &keys,
+                window,
+            ));
     }
-    trailing = trailing.child(icon_item(&t, "settings", "gearshape", "Settings", false, &send, window));
+    trailing = trailing.child(icon_item(
+        &t,
+        "settings",
+        "gearshape",
+        "Settings",
+        false,
+        &send,
+        &keys,
+        window,
+    ));
+    let strip = strip(&t, &chrome, active, &send, &keys, window);
+    // Tab's order: the items drawn this frame, in the bar's order.
+    let shown = keys.shown.into_inner();
+    *host.borrow().toolbar_order.borrow_mut() = focus_order()
+        .into_iter()
+        .filter(|id| shown.contains(id))
+        .filter_map(|id| keys.handles.get(&id).cloned())
+        .collect();
     div()
         .id("pm-toolbar")
         .absolute()
@@ -112,7 +200,7 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
         .window_control_area(WindowControlArea::Drag)
         .child(lights(active, window))
         .child(div().w(px(STRIP_LEADING)).flex_none())
-        .child(strip(&t, &chrome, active, &send, window))
+        .child(strip)
         .child(div().flex_1())
         .child(centre)
         .child(div().flex_1())
@@ -124,7 +212,11 @@ pub fn element(host: &Rc<RefCell<Host>>, window: &mut Window) -> AnyElement {
 /// not active, their marks under the pointer.
 fn lights(active: bool, window: &Window) -> AnyElement {
     let maximized = window.is_maximized();
-    let areas = [WindowControlArea::Close, WindowControlArea::Min, WindowControlArea::Max];
+    let areas = [
+        WindowControlArea::Close,
+        WindowControlArea::Min,
+        WindowControlArea::Max,
+    ];
     let mut row = div()
         .id("pm-window-buttons")
         .group("pm-window-buttons")
@@ -136,7 +228,11 @@ fn lights(active: bool, window: &Window) -> AnyElement {
         .items_center();
     for (i, area) in areas.into_iter().enumerate() {
         let (fill, rim, mark) = LIGHTS[i];
-        let (fill, rim) = if active { (fill, rim) } else { (0x4d4d4d, 0x454545) };
+        let (fill, rim) = if active {
+            (fill, rim)
+        } else {
+            (0x4d4d4d, 0x454545)
+        };
         let glyph = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| paint_light_mark(i, maximized, bounds, mark, window),
@@ -171,7 +267,13 @@ fn lights(active: bool, window: &Window) -> AnyElement {
 
 /// The mark inside window button `i`: ×, −, or zoom's two arrowheads
 /// (pointing in once maximised).
-fn paint_light_mark(i: usize, maximized: bool, bounds: Bounds<Pixels>, color: u32, window: &mut Window) {
+fn paint_light_mark(
+    i: usize,
+    maximized: bool,
+    bounds: Bounds<Pixels>,
+    color: u32,
+    window: &mut Window,
+) {
     let c = bounds.center();
     let s = f32::from(bounds.size.width);
     let at = |x: f32, y: f32| point(c.x + px(x * s), c.y + px(y * s));
@@ -208,9 +310,20 @@ fn paint_light_mark(i: usize, maximized: bool, bounds: Bounds<Pixels>, color: u3
 
 /// Home and the window's cells: the project, then its pages (the Store,
 /// Settings). The cell showing has the soft pill.
-fn strip(t: &Tokens, chrome: &Chrome, active: bool, send: &Send, window: &Window) -> AnyElement {
+fn strip(
+    t: &Tokens,
+    chrome: &Chrome,
+    active: bool,
+    send: &Send,
+    keys: &Keys,
+    window: &Window,
+) -> AnyElement {
     let ink = pm_design::tab::ink(t.scheme);
-    let fill = if active { pm_design::tab::FILL } else { pm_design::tab::FILL_INACTIVE };
+    let fill = if active {
+        pm_design::tab::FILL
+    } else {
+        pm_design::tab::FILL_INACTIVE
+    };
     let (pages, shown) = &chrome.pages;
     let project_shown = !chrome.home && shown.is_none();
     let cell = |id: ElementId, selected: bool| {
@@ -222,31 +335,55 @@ fn strip(t: &Tokens, chrome: &Chrome, active: bool, send: &Send, window: &Window
             .items_center()
             .rounded(px(8.))
             .text_size(px(t.typography.label))
-            .text_color(rgb(if selected { t.colors.text } else { t.colors.secondary }))
+            .text_color(rgb(if selected {
+                t.colors.text
+            } else {
+                t.colors.secondary
+            }))
             .when(selected, |d| d.bg(rgba_of(ink, fill)))
-            .when(!selected, |d| d.hover_style(|s| s.bg(rgba_of(ink, pm_design::tab::FILL_HOVER))))
+            .when(!selected, |d| {
+                d.hover_style(|s| s.bg(rgba_of(ink, pm_design::tab::FILL_HOVER)))
+            })
     };
     let mut row = div().flex().items_center().gap(px(pm_design::tab::GAP));
     let home = send.clone();
     row = row.child(
-        cell("pm-tab-home".into(), chrome.home)
+        keys.item(cell("pm-tab-home".into(), chrome.home), "home", 8., window)
             .w(px(t.metrics.control + 4.))
             .justify_center()
             .tooltip(crate::kit::tooltip(t, "Home"))
             .on_click(move |_, _, _| home("home", vec![]))
-            .child(symbol("house", t.metrics.symbol_toolbar, Weight::Medium, t.colors.text, window)),
+            .child(symbol(
+                "house",
+                t.metrics.symbol_toolbar,
+                Weight::Medium,
+                t.colors.text,
+                window,
+            )),
     );
     let title = chrome.document.0.clone();
     if !title.is_empty() && title != "Home" {
         let open = send.clone();
-        let mut project = cell("pm-tab-project".into(), project_shown)
+        let mut project = keys
+            .item(
+                cell("pm-tab-project".into(), project_shown),
+                "project",
+                8.,
+                window,
+            )
             .px(px(pm_design::tab::PAD))
             .min_w(px(pm_design::tab::MIN))
             .max_w(px(pm_design::tab::MAX))
             .gap(px(6.))
             .on_click(move |_, _, _| open("leaveHome", vec![]));
         if chrome.edited {
-            project = project.child(div().flex_none().size(px(6.)).rounded_full().bg(rgb(t.colors.secondary)));
+            project = project.child(
+                div()
+                    .flex_none()
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(rgb(t.colors.secondary)),
+            );
         }
         row = row.child(project.child(div().truncate().child(title)));
     }
@@ -255,33 +392,44 @@ fn strip(t: &Tokens, chrome: &Chrome, active: bool, send: &Send, window: &Window
         let group = SharedString::from(format!("pm-page-{index}"));
         let (open, close) = (send.clone(), send.clone());
         row = row.child(
-            cell(("pm-tab-page", index).into(), selected)
-                .group(group.clone())
-                .relative()
-                .px(px(pm_design::tab::PAD))
-                .min_w(px(pm_design::tab::MIN))
-                .max_w(px(pm_design::tab::MAX))
-                .on_click(move |_, _, _| open(&format!("showPage:{index}"), vec![]))
-                .child(div().truncate().child(page.clone()))
-                .child(
-                    div()
-                        .id(("pm-tab-page-close", index))
-                        .absolute()
-                        .right(px(pm_design::tab::CLOSE_PAD))
-                        .size(px(pm_design::tab::CLOSE))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.)
-                        .group_hover_style(group, |s| s.opacity(1.))
-                        .hover_style(|s| s.bg(rgba_of(ink, pm_design::tab::FILL)))
-                        .child(symbol("xmark", 9., Weight::Semibold, t.colors.secondary, window))
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            close(&format!("closePage:{index}"), vec![]);
-                        }),
-                ),
+            keys.item(
+                cell(("pm-tab-page", index).into(), selected),
+                &format!("page{index}"),
+                8.,
+                window,
+            )
+            .group(group.clone())
+            .relative()
+            .px(px(pm_design::tab::PAD))
+            .min_w(px(pm_design::tab::MIN))
+            .max_w(px(pm_design::tab::MAX))
+            .on_click(move |_, _, _| open(&format!("showPage:{index}"), vec![]))
+            .child(div().truncate().child(page.clone()))
+            .child(
+                div()
+                    .id(("pm-tab-page-close", index))
+                    .absolute()
+                    .right(px(pm_design::tab::CLOSE_PAD))
+                    .size(px(pm_design::tab::CLOSE))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(0.)
+                    .group_hover_style(group, |s| s.opacity(1.))
+                    .hover_style(|s| s.bg(rgba_of(ink, pm_design::tab::FILL)))
+                    .child(symbol(
+                        "xmark",
+                        9.,
+                        Weight::Semibold,
+                        t.colors.secondary,
+                        window,
+                    ))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        close(&format!("closePage:{index}"), vec![]);
+                    }),
+            ),
         );
     }
     row.into_any_element()
@@ -334,7 +482,7 @@ fn row(index: usize, label: &str, checked: bool, separator: bool) -> crate::popu
 
 /// The tools: one segmented capsule, the current tool's segment lit. The
 /// Shape segment lists its variants on a right click.
-fn tools(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyElement {
+fn tools(t: &Tokens, chrome: &Chrome, send: &Send, keys: &Keys, window: &Window) -> AnyElement {
     let ink = pm_design::tab::ink(t.scheme);
     let mut segments = capsule(t, "pm-tools").px(px(3.));
     for (i, (command, glyph, label)) in TOOLS.iter().enumerate() {
@@ -342,9 +490,13 @@ fn tools(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyElemen
         let shape = *command == "toolShape";
         let width = TOOL_SEGMENT + if shape { SEGMENT_MENU_INDICATOR } else { 0. };
         let click = send.clone();
-        let mut segment = div()
-            .id(("pm-tool", i))
-            .relative()
+        let mut segment = keys
+            .item(
+                div().id(("pm-tool", i)),
+                &format!("tool{i}"),
+                (ITEM - 6.) / 2.,
+                window,
+            )
             .w(px(width))
             .h(px(ITEM - 6.))
             .flex()
@@ -353,7 +505,9 @@ fn tools(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyElemen
             .gap(px(2.))
             .rounded(px((ITEM - 6.) / 2.))
             .when(selected, |d| d.bg(rgba_of(ink, t.translucency.selected)))
-            .when(!selected, |d| d.hover_style(|s| s.bg(rgba_of(ink, t.translucency.hover))))
+            .when(!selected, |d| {
+                d.hover_style(|s| s.bg(rgba_of(ink, t.translucency.hover)))
+            })
             .tooltip(crate::kit::tooltip(t, *label))
             .on_click(move |event, _, _| {
                 // A double click on Anchor centres the anchor (macOS's
@@ -365,13 +519,25 @@ fn tools(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyElemen
                 };
                 click(name, vec![]);
             })
-            .child(symbol(glyph, t.metrics.symbol_toolbar, Weight::Medium, t.colors.text, window));
+            .child(symbol(
+                glyph,
+                t.metrics.symbol_toolbar,
+                Weight::Medium,
+                t.colors.text,
+                window,
+            ));
         if shape {
             let placed = Rc::new(Cell::new(Bounds::default()));
             let (at, current, menu) = (placed.clone(), chrome.shape.clone(), send.clone());
             segment = segment
                 .child(measure(&placed))
-                .child(symbol("chevron.down", 7., Weight::Semibold, t.colors.secondary, window))
+                .child(symbol(
+                    "chevron.down",
+                    7.,
+                    Weight::Semibold,
+                    t.colors.secondary,
+                    window,
+                ))
                 .on_mouse_down(MouseButton::Right, move |_, window, _| {
                     let rows = SHAPES
                         .iter()
@@ -398,36 +564,56 @@ fn tools(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyElemen
 
 /// Add: the `+` and its menu (media, then the layers a command makes),
 /// hanging under the button as a toolbar item's menu drops.
-fn add(t: &Tokens, send: &Send, window: &Window) -> AnyElement {
+fn add(t: &Tokens, send: &Send, keys: &Keys, window: &Window) -> AnyElement {
     let placed = Rc::new(Cell::new(Bounds::default()));
     let (at, send) = (placed.clone(), send.clone());
-    capsule(t, "pm-add")
-        .relative()
+    let open = Rc::new(move |window: &mut Window| {
+        let rows = ADD
+            .iter()
+            .enumerate()
+            .map(|(i, (command, label))| row(i, label, false, command.is_empty()))
+            .collect();
+        let send = send.clone();
+        crate::popup_menu::show(
+            window.window_handle(),
+            rows,
+            crate::popup_menu::Anchor::Below(at.get()),
+            move |chosen, _| {
+                if let Some((command, _)) = chosen.and_then(|i| ADD.get(i)) {
+                    send(command, vec![]);
+                }
+            },
+        );
+    });
+    let (pressed, keyed) = (open.clone(), open);
+    keys.item(capsule(t, "pm-add"), "add", ITEM / 2., window)
         .px(px(12.))
         .gap(px(4.))
         .hover_style(|s| s.opacity(0.9))
         .tooltip(crate::kit::tooltip(t, "Add Layer or Media"))
         .child(measure(&placed))
-        .on_mouse_down(MouseButton::Left, move |_, window, _| {
-            let rows = ADD
-                .iter()
-                .enumerate()
-                .map(|(i, (command, label))| row(i, label, false, command.is_empty()))
-                .collect();
-            let send = send.clone();
-            crate::popup_menu::show(
-                window.window_handle(),
-                rows,
-                crate::popup_menu::Anchor::Below(at.get()),
-                move |chosen, _| {
-                    if let Some((command, _)) = chosen.and_then(|i| ADD.get(i)) {
-                        send(command, vec![]);
-                    }
-                },
-            );
+        // The menu drops on the press, as a toolbar item's does; Return or
+        // Space opens it from the keyboard.
+        .on_mouse_down(MouseButton::Left, move |_, window, _| pressed(window))
+        .on_click(move |event, window, _| {
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                keyed(window);
+            }
         })
-        .child(symbol("plus", t.metrics.symbol_toolbar, Weight::Medium, t.colors.text, window))
-        .child(symbol("chevron.down", 7., Weight::Semibold, t.colors.secondary, window))
+        .child(symbol(
+            "plus",
+            t.metrics.symbol_toolbar,
+            Weight::Medium,
+            t.colors.text,
+            window,
+        ))
+        .child(symbol(
+            "chevron.down",
+            7.,
+            Weight::Semibold,
+            t.colors.secondary,
+            window,
+        ))
         .into_any_element()
 }
 
@@ -439,28 +625,37 @@ fn icon_item(
     label: &'static str,
     on: bool,
     send: &Send,
+    keys: &Keys,
     window: &Window,
 ) -> AnyElement {
     let ink = pm_design::tab::ink(t.scheme);
     let send = send.clone();
-    capsule(t, command)
+    keys.item(capsule(t, command), command, ITEM / 2., window)
         .w(px(ITEM))
         .justify_center()
         .when(on, |d| d.bg(rgba_of(ink, t.translucency.selected)))
         .hover_style(|s| s.bg(rgba_of(ink, t.translucency.selected)))
         .tooltip(crate::kit::tooltip(t, label))
         .on_click(move |_, _, _| send(command, vec![]))
-        .child(symbol(glyph, t.metrics.symbol_toolbar, Weight::Medium, t.colors.text, window))
+        .child(symbol(
+            glyph,
+            t.metrics.symbol_toolbar,
+            Weight::Medium,
+            t.colors.text,
+            window,
+        ))
         .into_any_element()
 }
 
 /// Export: the bar's one prominent item, in the accent, with its title (the
 /// share done while an export runs).
-fn export(t: &Tokens, chrome: &Chrome, send: &Send, window: &Window) -> AnyElement {
+fn export(t: &Tokens, chrome: &Chrome, send: &Send, keys: &Keys, window: &Window) -> AnyElement {
     let send = send.clone();
-    let title = chrome.export.map(|a| a.title()).unwrap_or_else(|| "Export".into());
-    div()
-        .id("export")
+    let title = chrome
+        .export
+        .map(|a| a.title())
+        .unwrap_or_else(|| "Export".into());
+    keys.item(div().id("export"), "export", ITEM / 2., window)
         .occlude()
         .h(px(ITEM))
         .px(px(14.))

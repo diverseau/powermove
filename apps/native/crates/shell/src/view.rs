@@ -1678,12 +1678,40 @@ impl Editor {
             } else {
                 let first = self.panel_order.first().map(|id| &self.panel_focus[id]);
                 let from_toolbar = cmd.args.first().and_then(|v| v.as_bool()) == Some(true);
+                // Windows: the drawn toolbar's items take GPUI focus; Tab
+                // steps through them and, past either end, back into the
+                // window as a Tab from macOS's toolbar does.
+                #[cfg(windows)]
+                let from_toolbar = from_toolbar || {
+                    let step = self.host.as_ref().and_then(|h| h.borrow().toolbar_step(window, reverse));
+                    match step {
+                        Some(Some(next)) => {
+                            window.focus(&next, cx);
+                            self.split_focus = None;
+                            cx.notify();
+                            return;
+                        }
+                        Some(None) => true,
+                        None => false,
+                    }
+                };
                 let boundary = window.focused(cx).is_none()
                     || if reverse {
                         first.is_some_and(|h| h.is_focused(window))
                     } else {
                         self.workspace_focus.is_focused(window)
                     };
+                #[cfg(windows)]
+                if boundary
+                    && !from_toolbar
+                    && let Some(entry) =
+                        self.host.as_ref().and_then(|h| h.borrow().toolbar_entry(reverse))
+                {
+                    window.focus(&entry, cx);
+                    self.split_focus = None;
+                    cx.notify();
+                    return;
+                }
                 if boundary
                     && !from_toolbar
                     && self
@@ -3246,7 +3274,7 @@ impl Render for Editor {
         let root = root.children(crate::canvas_text::element(w));
         // Windows: the toolbar the AppKit window has, drawn over the top.
         #[cfg(windows)]
-        let root = root.children(self.host.clone().map(|host| crate::toolbar::element(&host, w)));
+        let root = root.children(self.host.clone().map(|host| crate::toolbar::element(&host, w, cx)));
         root
     }
 }
