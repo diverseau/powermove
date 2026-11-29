@@ -5366,6 +5366,7 @@ dependencies = [
  "pm-design",
  "pm-remote-dom",
  "pm-store-host",
+ "png",
  "serde",
  "serde_json",
  "url",

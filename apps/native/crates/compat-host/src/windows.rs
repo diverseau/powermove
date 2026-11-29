@@ -23,6 +23,8 @@
 //! a warm web view per panel), `ui.modal` sheets, viewer-stage overlays and
 //! page captures.
 use crate::{contract::Panels, *};
+#[path = "sheet_windows.rs"]
+mod sheet;
 use ::windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
@@ -53,7 +55,8 @@ use std::{
     sync::Arc,
 };
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, CoreWebView2CustomSchemeRegistration,
+    AcceleratorKeyPressedEventHandler, CapturePreviewCompletedHandler,
+    CoreWebView2CustomSchemeRegistration,
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
     ExecuteScriptCompletedHandler, Microsoft::Web::WebView2::Win32::*,
@@ -92,9 +95,8 @@ pub const WARM_PANEL_LIMIT: usize = 2;
 /// The page's origin: the channel's (see the module's note).
 const ORIGIN: &str = "pmcompat://host";
 
-/// Why a surface this host does not make yet (an agent's visualization
-/// window) does not open.
-pub const UNAVAILABLE: &str = "Visualizations aren’t available on Windows yet";
+/// Why a visual reply's window did not open (WebView2 is missing).
+pub const UNAVAILABLE: &str = "Visualizations need the Microsoft Edge WebView2 Runtime";
 
 /// The main thread's token, as `objc2::MainThreadMarker` is on macOS: the
 /// page host is made and driven on the UI thread.
@@ -111,6 +113,13 @@ struct Pending {
     args: ICoreWebView2WebResourceRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
     after: u64,
+}
+
+/// A panel's last paint, captured for a build revision.
+struct Snapshot {
+    revision: u64,
+    done: bool,
+    image: Option<(Rect, Arc<[u8]>)>,
 }
 
 /// The web view, once WebView2 has made it.
@@ -137,9 +146,19 @@ struct Shared {
     canvases: RefCell<crate::canvas::CanvasResources>,
     /// Faces the page may load by key (`font` route).
     fonts: RefCell<BTreeMap<String, Arc<[u8]>>>,
+    /// Each rebuilt panel's last paint (`panel_build_snapshot`).
+    snapshots: RefCell<BTreeMap<String, Snapshot>>,
     view: RefCell<Option<View>>,
     /// The page's document, until the web view has loaded it.
     document: RefCell<Option<String>>,
+    /// The page's WebView2 profile, which its ui.modal sheets share.
+    profile: String,
+    private: bool,
+    /// The editor's window the page shows in, which its sheets stand on.
+    owner: Cell<Option<HWND>>,
+    dark: Cell<bool>,
+    /// The page's open ui.modal sheets.
+    sheets: RefCell<Vec<HWND>>,
 }
 
 /// Events a page fires by itself while it is off screen, not input.
@@ -451,6 +470,66 @@ impl Shared {
     }
 }
 
+/// All of a memory stream's bytes.
+fn read_stream(stream: &IStream) -> Option<Vec<u8>> {
+    use ::windows::Win32::System::Com::STREAM_SEEK_SET;
+    let mut bytes = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    // SAFETY: reads into a local buffer of the given size.
+    unsafe {
+        stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        loop {
+            let mut read = 0u32;
+            stream
+                .Read(chunk.as_mut_ptr().cast(), chunk.len() as u32, Some(&mut read))
+                .ok()
+                .ok()?;
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..read as usize]);
+        }
+    }
+    Some(bytes)
+}
+/// `rect` (points, at `scale` pixels each) of a PNG, as a PNG; pixels of
+/// the colour `ground` cleared (the panel ground is the app's to draw, so
+/// only the panel's controls are left).
+fn crop_png(png: &[u8], rect: Rect, scale: f64, ground: Option<[u8; 4]>) -> Option<Vec<u8>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    let channels = info.color_type.samples();
+    let (width, height) = (info.width as f64, info.height as f64);
+    let x0 = (rect.x * scale).floor().clamp(0., width) as usize;
+    let y0 = (rect.y * scale).floor().clamp(0., height) as usize;
+    let x1 = ((rect.x + rect.w) * scale).ceil().clamp(0., width) as usize;
+    let y1 = ((rect.y + rect.h) * scale).ceil().clamp(0., height) as usize;
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let mut cropped = Vec::with_capacity((x1 - x0) * (y1 - y0) * channels);
+    for row in pixels.chunks(info.line_size).skip(y0).take(y1 - y0) {
+        cropped.extend_from_slice(&row[x0 * channels..x1 * channels]);
+    }
+    if let Some(ground) = ground
+        && channels == 4
+    {
+        for pixel in cropped.chunks_mut(4) {
+            if pixel.iter().zip(ground).all(|(a, b)| a.abs_diff(b) <= 2) {
+                pixel.fill(0);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, (x1 - x0) as u32, (y1 - y0) as u32);
+    encoder.set_color(info.color_type);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().ok()?.write_image_data(&cropped).ok()?;
+    Some(out)
+}
 fn json_bytes(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("JSON value")
 }
@@ -543,7 +622,7 @@ fn scale_of(hwnd: HWND) -> f64 {
 
 /// The browser environment all pages share: one browser process, and
 /// pmcompat registered as a secure scheme with an authority.
-fn environment(then: Box<dyn FnOnce(Option<ICoreWebView2Environment>)>) {
+pub(crate) fn environment(then: Box<dyn FnOnce(Option<ICoreWebView2Environment>)>) {
     thread_local! {
         static ENVIRONMENT: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
         static WAITING: RefCell<Option<Vec<Box<dyn FnOnce(Option<ICoreWebView2Environment>)>>>> =
@@ -634,6 +713,8 @@ pub struct WebDomHost {
     ground: Option<([f64; 4], f64)>,
     shown: bool,
     jobs: usize,
+    /// Panels being rebuilt: masked out while the app draws their build.
+    building: std::collections::BTreeSet<String>,
 }
 
 impl WebDomHost {
@@ -663,6 +744,19 @@ impl WebDomHost {
         _stores: &mut StoreDataStores,
         page_bundle: &str,
     ) -> Result<Self> {
+        let profile = match &trust {
+            Trust::Trusted => "trusted".to_owned(),
+            // Profile names: letters, digits and a few marks.
+            Trust::Store { extension, .. } => format!(
+                "store-{}",
+                extension
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .take(48)
+                    .collect::<String>()
+            ),
+        };
+        let private = trust.is_store();
         let token = random_token()?;
         let shared = Rc::new(Shared {
             trust: trust.clone(),
@@ -678,8 +772,14 @@ impl WebDomHost {
             layout_sequence: Cell::new(0),
             canvases: RefCell::new(crate::canvas::CanvasResources::default()),
             fonts: RefCell::default(),
+            snapshots: RefCell::default(),
             view: RefCell::new(None),
             document: RefCell::new(None),
+            profile: profile.clone(),
+            private,
+            owner: Cell::new(None),
+            dark: Cell::new(false),
+            sheets: RefCell::default(),
         });
         // SAFETY: a child of the parking window, of a registered class.
         let container = unsafe {
@@ -711,19 +811,6 @@ impl WebDomHost {
         };
         *shared.document.borrow_mut() = Some(html);
         let weak = Rc::downgrade(&shared);
-        let profile = match &trust {
-            Trust::Trusted => "trusted".to_owned(),
-            // Profile names: letters, digits and a few marks.
-            Trust::Store { extension, .. } => format!(
-                "store-{}",
-                extension
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .take(48)
-                    .collect::<String>()
-            ),
-        };
-        let private = trust.is_store();
         environment(Box::new(move |environment| {
             let (Some(environment), Some(shared)) = (environment, weak.upgrade()) else {
                 if let Some(shared) = weak.upgrade() {
@@ -756,6 +843,7 @@ impl WebDomHost {
             ground: None,
             shown: false,
             jobs: 0,
+            building: Default::default(),
         })
     }
 
@@ -781,6 +869,7 @@ impl WebDomHost {
             return;
         }
         self.adopted = true;
+        self.shared.owner.set(Some(window));
         // SAFETY: windows of this thread.
         unsafe {
             let _ = SetParent(self.container, Some(window));
@@ -823,8 +912,68 @@ impl WebDomHost {
         }
         self.shared.send(json!({"kind":"fonts","faces":added}))
     }
-    pub fn capture_rect_png(&self, _rect: Rect) -> Result<CaptureTicket<Vec<u8>>> {
-        Err(Error::Unsupported("compat_capture_unavailable"))
+    /// The page's pixels in `rect` (window points), as WebView2 draws them:
+    /// its whole view, cropped (macOS: a WKWebView snapshot of the rect).
+    pub fn capture_rect_png(&self, rect: Rect) -> Result<CaptureTicket<Vec<u8>>> {
+        let (sender, ticket) = crate::capture::ticket();
+        self.capture(
+            rect,
+            None,
+            Box::new(move |png| {
+                let _ = sender.try_send(png);
+            }),
+        )?;
+        Ok(ticket)
+    }
+    /// Captures `rect`, its pixels of the panel ground `ground` (0-255 RGBA)
+    /// cleared, and hands the PNG to `then` (on this thread).
+    fn capture(
+        &self,
+        rect: Rect,
+        ground: Option<[u8; 4]>,
+        then: Box<dyn FnOnce(Result<Vec<u8>>)>,
+    ) -> Result<()> {
+        if !(rect.w > 0. && rect.h > 0.) {
+            return Err(Error::InvalidRequest);
+        }
+        if !self.shared.ready.get() || !self.adopted {
+            return Err(Error::Backpressure);
+        }
+        let view = self.shared.view.borrow();
+        let Some(view) = view.as_ref() else {
+            return Err(Error::Backpressure);
+        };
+        let generation = self.generation();
+        let scale = self.window.map_or(1., scale_of);
+        // SAFETY: an empty memory stream WebView2 writes the PNG into.
+        let stream: IStream = unsafe { SHCreateMemStream(None) }
+            .ok_or(Error::Unsupported("compat_capture_unavailable"))?;
+        let shared = Rc::downgrade(&self.shared);
+        let written = stream.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+            let current = shared.upgrade().is_some_and(|s| {
+                !s.closed.get() && s.channel.borrow().generation == generation
+            });
+            then(if !current {
+                Err(Error::StaleGeneration)
+            } else if result.is_err() {
+                Err(Error::Unsupported("WebView2 capture failed"))
+            } else {
+                read_stream(&written)
+                    .and_then(|png| crop_png(&png, rect, scale, ground))
+                    .ok_or(Error::Unsupported("WebView2 capture failed"))
+            });
+            Ok(())
+        }));
+        // SAFETY: the stream and handler are retained by WebView2 until done.
+        unsafe {
+            view.web.CapturePreview(
+                COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                &stream,
+                &handler,
+            )
+        }
+        .map_err(|_| Error::Unsupported("compat_capture_unavailable"))
     }
     pub fn read_contribution(&self, panel: &str) -> Result<CaptureTicket<Value>> {
         let generation = self.generation();
@@ -898,17 +1047,79 @@ impl WebDomHost {
         None
     }
     pub fn service_panel_renderers(&mut self) {}
-    /// A panel's last paint while it is rebuilt (an `NSImage` on macOS).
+    /// A panel's last paint while it is rebuilt (an `NSImage` on macOS, a
+    /// PNG here, its panel ground cleared): whether the capture for
+    /// `revision` is done, and the image. While it builds the panel's page is
+    /// masked out, so the app's build animation shows where it was (a child
+    /// window has no alpha to fade it by `live_alpha`).
     pub fn panel_build_snapshot(
         &mut self,
-        _id: &str,
-        _revision: u64,
+        id: &str,
+        revision: u64,
         _live_alpha: f32,
-    ) -> (bool, Option<(Rect, ())>) {
-        (false, None)
+    ) -> (bool, Option<(Rect, Arc<[u8]>)>) {
+        if self.building.insert(id.to_owned()) {
+            self.shared.geometry_dirty.set(true);
+        }
+        let current = self
+            .shared
+            .snapshots
+            .borrow()
+            .get(id)
+            .is_some_and(|s| s.revision == revision);
+        if !current {
+            let body = self.shared.layouts.borrow().get(id).map(|(_, rect, _)| *rect);
+            let image = self.shared.snapshots.borrow_mut().remove(id).and_then(|s| s.image);
+            self.shared.snapshots.borrow_mut().insert(
+                id.to_owned(),
+                Snapshot {
+                    revision,
+                    done: body.is_none(),
+                    image,
+                },
+            );
+            if let Some(body) = body {
+                let ground = self.ground.map(|(fill, _)| fill.map(|c| (c * 255.).round() as u8));
+                let shared = Rc::downgrade(&self.shared);
+                let key = id.to_owned();
+                let started = self.capture(
+                    body,
+                    ground,
+                    Box::new(move |png| {
+                        let Some(shared) = shared.upgrade() else { return };
+                        if let Some(snapshot) = shared.snapshots.borrow_mut().get_mut(&key)
+                            && snapshot.revision == revision
+                        {
+                            snapshot.done = true;
+                            snapshot.image = png.ok().map(|png| (body, Arc::from(png)));
+                        }
+                        shared.geometry_dirty.set(true);
+                        shared.handler.event(HostEvent::GeometryChanged);
+                    }),
+                );
+                if started.is_err()
+                    && let Some(snapshot) = self.shared.snapshots.borrow_mut().get_mut(id)
+                {
+                    snapshot.done = true;
+                }
+            }
+        }
+        let snapshots = self.shared.snapshots.borrow();
+        let snapshot = snapshots.get(id);
+        (
+            snapshot.is_some_and(|s| s.done),
+            snapshot.and_then(|s| s.image.clone()),
+        )
     }
-    pub fn finish_panel_build(&mut self, _id: &str) {}
-    pub fn forget_panel_snapshot(&mut self, _id: &str) {}
+    pub fn finish_panel_build(&mut self, id: &str) {
+        if self.building.remove(id) {
+            self.shared.geometry_dirty.set(true);
+        }
+    }
+    pub fn forget_panel_snapshot(&mut self, id: &str) {
+        self.shared.snapshots.borrow_mut().remove(id);
+        self.finish_panel_build(id);
+    }
     pub fn panel_layout_applied(&self, id: &str, rect: Rect) -> bool {
         self.shared
             .layouts
@@ -1051,7 +1262,9 @@ impl WebDomHost {
         let clips: Vec<Rect> = self
             .placements
             .iter()
-            .filter(|(id, body, _)| self.panel_layout_applied(id, *body))
+            .filter(|(id, body, _)| {
+                self.panel_layout_applied(id, *body) && !self.building.contains(id)
+            })
             .map(|(_, _, clip)| clip.intersection(viewport))
             .chain(
                 self.content
@@ -1138,6 +1351,7 @@ impl WebDomHost {
     }
     pub fn set_panel_document_revision(&mut self, _revision: Option<(u64, u64)>) {}
     pub fn update_renderer_style(&mut self, css: &str, scheme: pm_design::Scheme) {
+        self.shared.dark.set(scheme == pm_design::Scheme::Dark);
         let _ = self.shared.send(json!({
             "kind": "theme",
             "css": css,
@@ -1241,24 +1455,7 @@ fn configure(
         if let Ok(controller4) = controller.cast::<ICoreWebView2Controller4>() {
             controller4.SetAllowExternalDrop(false)?;
         }
-        let settings = web.Settings()?;
-        settings.SetAreDevToolsEnabled(cfg!(debug_assertions))?;
-        settings.SetAreDefaultContextMenusEnabled(false)?;
-        settings.SetAreDefaultScriptDialogsEnabled(false)?;
-        settings.SetIsStatusBarEnabled(false)?;
-        settings.SetIsZoomControlEnabled(false)?;
-        settings.SetIsBuiltInErrorPageEnabled(false)?;
-        if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
-            // The app's shortcuts, not the browser's (reload, find, print).
-            settings3.SetAreBrowserAcceleratorKeysEnabled(false)?;
-        }
-        if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
-            settings4.SetIsPasswordAutosaveEnabled(false)?;
-            settings4.SetIsGeneralAutofillEnabled(false)?;
-        }
-        if let Ok(settings6) = settings.cast::<ICoreWebView2Settings6>() {
-            settings6.SetIsSwipeNavigationEnabled(false)?;
-        }
+        lock_down(&web, true)?;
         let mut token = 0i64;
         web.AddWebResourceRequestedFilter(
             w!("pmcompat://*"),
@@ -1292,46 +1489,41 @@ fn configure(
             })),
             &mut token,
         )?;
-        web.add_FrameNavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetCancel(true)?;
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
-        // No windows: a ui.modal sheet is not on Windows yet, and a Store
-        // page never opens one.
+        let weak = Rc::downgrade(shared);
+        let opener = environment.clone();
         web.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetHandled(true)?;
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let opened = weak
+                    .upgrade()
+                    .filter(|s| {
+                        // SAFETY: plain queries.
+                        s.sheets
+                            .borrow_mut()
+                            .retain(|w| IsWindow(Some(*w)).as_bool());
+                        !s.trust.is_store() && s.sheets.borrow().len() < sheet::LIMIT
+                    })
+                    .and_then(|s| {
+                        let made = sheet::open(
+                            &args,
+                            sheet::Make {
+                                environment: &opener,
+                                profile: &s.profile,
+                                private: s.private,
+                                owner: s.owner.get(),
+                                dark: s.dark.get(),
+                            },
+                        )?;
+                        Some((s, made))
+                    });
+                match opened {
+                    Some((shared, Ok(window))) => shared.sheets.borrow_mut().push(window),
+                    _ => args.SetHandled(true)?,
                 }
                 Ok(())
             })),
             &mut token,
         )?;
-        web.add_PermissionRequested(
-            &PermissionRequestedEventHandler::create(Box::new(|_, args| {
-                if let Some(args) = args {
-                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
-        if let Ok(web4) = web.cast::<ICoreWebView2_4>() {
-            web4.add_DownloadStarting(
-                &DownloadStartingEventHandler::create(Box::new(|_, args| {
-                    if let Some(args) = args {
-                        args.SetCancel(true)?;
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
-        }
         let weak = Rc::downgrade(shared);
         web.add_ProcessFailed(
             &ProcessFailedEventHandler::create(Box::new(move |_, _| {
@@ -1389,6 +1581,80 @@ fn configure(
     }
     shared.geometry_dirty.set(true);
     shared.handler.event(HostEvent::GeometryChanged);
+    Ok(())
+}
+/// What every web view of the app refuses (the macOS hosts' delegates):
+/// subframe navigations, new windows, permissions, downloads, script
+/// dialogs, the browser's own menus and keys, autofill, swipes.
+///
+/// `opens_windows`: the caller handles `window.open` itself (a page's
+/// ui.modal sheets); otherwise every new window is refused.
+pub(crate) unsafe fn lock_down(
+    web: &ICoreWebView2,
+    opens_windows: bool,
+) -> ::windows::core::Result<()> {
+    // SAFETY: COM calls on this thread's web view.
+    unsafe {
+        let settings = web.Settings()?;
+        settings.SetAreDevToolsEnabled(cfg!(debug_assertions))?;
+        settings.SetAreDefaultContextMenusEnabled(false)?;
+        settings.SetAreDefaultScriptDialogsEnabled(false)?;
+        settings.SetIsStatusBarEnabled(false)?;
+        settings.SetIsZoomControlEnabled(false)?;
+        settings.SetIsBuiltInErrorPageEnabled(false)?;
+        if let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>() {
+            // The app's shortcuts, not the browser's (reload, find, print).
+            settings3.SetAreBrowserAcceleratorKeysEnabled(false)?;
+        }
+        if let Ok(settings4) = settings.cast::<ICoreWebView2Settings4>() {
+            settings4.SetIsPasswordAutosaveEnabled(false)?;
+            settings4.SetIsGeneralAutofillEnabled(false)?;
+        }
+        if let Ok(settings6) = settings.cast::<ICoreWebView2Settings6>() {
+            settings6.SetIsSwipeNavigationEnabled(false)?;
+        }
+        let mut token = 0i64;
+        web.add_FrameNavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(|_, args| {
+                if let Some(args) = args {
+                    args.SetCancel(true)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        if !opens_windows {
+            web.add_NewWindowRequested(
+                &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetHandled(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        web.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                if let Some(args) = args {
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        if let Ok(web4) = web.cast::<ICoreWebView2_4>() {
+            web4.add_DownloadStarting(
+                &DownloadStartingEventHandler::create(Box::new(|_, args| {
+                    if let Some(args) = args {
+                        args.SetCancel(true)?;
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+    }
     Ok(())
 }
 /// The top-level window the page is in, when it is in one.
@@ -1502,6 +1768,9 @@ impl DomPanelHost for WebDomHost {
 impl Drop for WebDomHost {
     fn drop(&mut self) {
         self.shared.closed.set(true);
+        for window in self.shared.sheets.borrow_mut().drain(..) {
+            sheet::close(window);
+        }
         if let Some(pending) = self.shared.pending.borrow_mut().take() {
             let _ = unsafe { pending.deferral.Complete() };
         }

@@ -3,6 +3,7 @@
 //! stays above its owner, hides with it and minimizes with it, so most of
 //! AppKit's bookkeeping has nothing to do here.
 use pm_shell::NativeWindow;
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWLP_HWNDPARENT, SW_SHOW, SW_SHOWNA, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
 };
@@ -26,8 +27,21 @@ pub fn attach(child: &NativeWindow, parent: &NativeWindow) {
 
 /// Shows `window`, giving it the keyboard when `key`.
 pub fn show(window: &NativeWindow, key: bool) {
-    // The background test mode: nothing takes the front.
+    // The background test mode: nothing takes the front, and a window the
+    // app makes itself (not GPUI's) is cloaked as GPUI's are.
     let key = key && !pm_shell::background();
+    if pm_shell::background() {
+        let on: i32 = 1;
+        // SAFETY: a BOOL-sized attribute of our own window.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd(window),
+                DWMWA_CLOAK as u32,
+                (&raw const on).cast(),
+                std::mem::size_of_val(&on) as u32,
+            );
+        }
+    }
     // SAFETY: shows our own window.
     unsafe {
         ShowWindow(hwnd(window), if key { SW_SHOW } else { SW_SHOWNA });

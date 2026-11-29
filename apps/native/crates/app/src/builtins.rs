@@ -3874,12 +3874,27 @@ impl Controller {
                         input["html"].as_str().unwrap_or_default(),
                         dark,
                     );
-                    // Windows: the visualization is a WebKit page on macOS;
-                    // it waits for the WebView2 page host.
                     #[cfg(windows)]
                     let shown = {
-                        let _ = document;
-                        Err(pm_compat_host::UNAVAILABLE.into())
+                        let parent = crate::platform::ns_window(window)
+                            .unwrap_or_else(|| self.host.borrow().window.clone());
+                        let viewer = pm_compat_host::visual::show(
+                            Some(parent.hwnd()),
+                            input["id"].as_str().unwrap_or_default(),
+                            input["title"].as_str().unwrap_or("Visualization"),
+                            &document,
+                            input["height"].as_f64().unwrap_or(360.),
+                            dark,
+                        );
+                        if viewer == 0 {
+                            Err(pm_compat_host::UNAVAILABLE.into())
+                        } else {
+                            gpui_macos::child_window::present(
+                                &pm_shell::NativeWindow::from_hwnd(viewer),
+                                true,
+                            );
+                            Ok(Value::Null)
+                        }
                     };
                     #[cfg(target_os = "macos")]
                     let shown = {

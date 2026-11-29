@@ -2154,9 +2154,20 @@ pub(crate) fn agent_slot(
                     if done && image.is_none() {
                         v.agent_panel_builds.get_mut(id).unwrap().snapshot = None;
                     }
-                    // Windows pages paint no snapshot yet (`image` is always none).
+                    // Windows: the page's PNG, its panel ground already cleared.
                     #[cfg(windows)]
-                    let _ = &image;
+                    if let Some((source, image)) = image {
+                        let key = std::sync::Arc::as_ptr(&image) as *const u8 as usize;
+                        let cached = v.agent_panel_builds.get_mut(id).unwrap();
+                        if cached.snapshot_key != Some(key) {
+                            cached.snapshot_key = Some(key);
+                            cached.snapshot = snapshot_png(&image).map(|image| (key, image));
+                        }
+                        web_capture = cached
+                            .snapshot
+                            .as_ref()
+                            .map(|(_, image)| (source, image.clone()));
+                    }
                     #[cfg(target_os = "macos")]
                     if let Some((source, image)) = image {
                         let key = (&*image as *const objc2_app_kit::NSImage) as usize;
@@ -2279,6 +2290,22 @@ pub(crate) fn agent_slot(
         }
     }
     Some(body.into_any_element())
+}
+
+/// A page's snapshot PNG as GPUI draws images (BGRA); none when it shows
+/// nothing but cleared ground.
+#[cfg(windows)]
+fn snapshot_png(png: &[u8]) -> Option<std::sync::Arc<RenderImage>> {
+    let mut pixels = image::load_from_memory(png).ok()?.to_rgba8();
+    if pixels.pixels().all(|p| p.0[3] == 0) {
+        return None;
+    }
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(
+        pixels,
+    )])))
 }
 
 /// Extension realms publish a subtree atomically; sample that same subtree.
