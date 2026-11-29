@@ -380,6 +380,34 @@ pub fn glass_fill(t: &pm_design::Tokens) -> gpui::Rgba {
     gpui::rgba(pm_design::with_alpha(t.colors.floating, alpha))
 }
 
+/// A glass surface's ground, its first child: what the window it stands on
+/// (`under`) shows beneath it, bent and frosted as Liquid Glass bends it
+/// (`crate::glass`), under the surface's wash (`glass_fill`). Over no
+/// window of the app, or under Reduce Transparency, the wash alone, over
+/// the host's frost.
+pub fn glass_ground(
+    t: &pm_design::Tokens,
+    under: Option<isize>,
+    radius: f32,
+) -> impl gpui::IntoElement + use<> {
+    use gpui::Styled;
+    let wash = glass_fill(t);
+    let bend = under.filter(|_| !t.accessibility.reduce_transparency);
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if let Some(under) = bend
+                && let Some(picture) = crate::glass::picture(window, under, bounds, radius)
+            {
+                picture.paint(window, bounds);
+            }
+            window.paint_quad(gpui::fill(bounds, wash).corner_radii(gpui::px(radius)));
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 /// Liquid Glass's rim: the light catching its top edge, an inner line.
 pub fn glass_rim(t: &pm_design::Tokens) -> gpui::BoxShadow {
     let ink = pm_design::tab::ink(t.scheme);

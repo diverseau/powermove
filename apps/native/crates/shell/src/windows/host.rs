@@ -416,14 +416,14 @@ pub(crate) fn review_splitter(
 /// Development builds: `pointer:x:y`, `click:x:y`, `dblclick:x:y` and
 /// `drag:x:y:x:y` (window points) as GPUI input, so a review can hover,
 /// click and drag without the real pointer; `press:x:y`, `move:x:y` and
-/// `release:x:y` split a drag so a capture can see it under way. False for
-/// any other name.
+/// `release:x:y` split a drag so a capture can see it under way;
+/// `rclick:x:y` right-clicks (a context menu). False for any other name.
 pub(crate) fn review_pointer(name: &str, window: &mut Window, cx: &mut App) -> bool {
     let mut parts = name.split(':');
     let kind = parts.next().unwrap_or_default();
     if !matches!(
         kind,
-        "pointer" | "click" | "dblclick" | "drag" | "press" | "move" | "release"
+        "pointer" | "click" | "dblclick" | "rclick" | "drag" | "press" | "move" | "release"
     ) {
         return false;
     }
@@ -492,6 +492,27 @@ pub(crate) fn review_pointer(name: &str, window: &mut Window, cx: &mut App) -> b
                 window.dispatch_event(down(position, click_count), cx);
                 window.dispatch_event(up(position, click_count), cx);
             }
+        }
+        "rclick" => {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Right,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Right,
+                    position,
+                    modifiers,
+                    click_count: 1,
+                }),
+                cx,
+            );
         }
         _ => {}
     }

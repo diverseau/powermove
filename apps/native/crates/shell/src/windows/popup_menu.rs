@@ -65,32 +65,48 @@ const SEPARATOR: f32 = 11.;
 const INSET: f32 = 5.;
 const CHECK: f32 = 20.;
 
-/// `cmd-shift-s` as Windows writes it: `Ctrl+Shift+S`.
+/// `cmd-shift-s`, or the accelerator `CommandOrControl+Shift+S`, as Windows
+/// writes it: `Ctrl+Shift+S`.
 pub fn shortcut_label(chord: &str) -> String {
-    let parts: Vec<&str> = chord.split('-').filter(|p| !p.is_empty()).collect();
+    let separator = if chord.contains('+') { '+' } else { '-' };
+    let mut parts: Vec<&str> = chord.split(separator).collect();
+    // A trailing separator is the key itself (`Ctrl++`).
+    if parts.len() > 1 && parts.last() == Some(&"") {
+        parts.pop();
+        parts.pop();
+        parts.push(if separator == '+' { "+" } else { "-" });
+    }
+    parts.retain(|p| !p.is_empty());
     let Some((key, modifiers)) = parts.split_last() else {
         return String::new();
     };
     let mut out: Vec<String> = Vec::new();
-    for m in ["win", "ctrl", "cmd", "alt", "opt", "shift"] {
-        if modifiers.iter().any(|x| x.eq_ignore_ascii_case(m)) {
-            let name = match m {
-                "win" => "Win",
-                "ctrl" | "cmd" => "Ctrl",
-                "alt" | "opt" => "Alt",
-                _ => "Shift",
-            };
-            if !out.iter().any(|o| o == name) {
-                out.push(name.into());
+    for name in ["Win", "Ctrl", "Alt", "Shift"] {
+        let held = modifiers.iter().any(|x| {
+            let x = x.to_ascii_lowercase();
+            match name {
+                "Win" => matches!(x.as_str(), "win" | "super" | "meta"),
+                "Ctrl" => matches!(
+                    x.as_str(),
+                    "ctrl" | "control" | "cmd" | "command" | "cmdorctrl" | "commandorcontrol"
+                ),
+                "Alt" => matches!(x.as_str(), "alt" | "opt" | "option"),
+                _ => x == "shift",
             }
+        });
+        if held {
+            out.push(name.into());
         }
     }
-    let key = match *key {
+    let lower = key.to_ascii_lowercase();
+    let key = match lower.as_str() {
         "backspace" => "Backspace".to_owned(),
         "delete" => "Del".to_owned(),
         "enter" => "Enter".to_owned(),
         "escape" => "Esc".to_owned(),
         "minus" => "-".to_owned(),
+        "plus" => "+".to_owned(),
+        "esc" => "Esc".to_owned(),
         "space" => "Space".to_owned(),
         "left" => "←".to_owned(),
         "right" => "→".to_owned(),
@@ -157,7 +173,7 @@ fn open(
 ) -> Option<()> {
     let tokens = crate::macos::tokens();
     // The parent's frame and display, and the menu's size, as it shapes text.
-    let (frame, screen, menu) = parent
+    let (frame, screen, menu, under) = parent
         .update(cx, |_, w, cx| {
             let min = match anchor {
                 Anchor::Below(b) | Anchor::Above(b) => f32::from(b.size.width),
@@ -169,7 +185,8 @@ fn open(
                 .display(cx)
                 .map(|d| d.visible_bounds())
                 .unwrap_or_else(|| w.bounds());
-            (w.bounds(), screen, panel_size(&items, min, w, &tokens))
+            let under = crate::native::NativeWindow::of(w).map(|n| n.hwnd());
+            (w.bounds(), screen, panel_size(&items, min, w, &tokens), under)
         })
         .ok()?;
     let gap = tokens.space.xs;
@@ -200,6 +217,7 @@ fn open(
         let view = cx.new(|cx| Tracking {
             focus: cx.focus_handle(),
             tokens,
+            under,
             panels: vec![Panel {
                 items,
                 origin,
@@ -235,6 +253,8 @@ struct Panel {
 struct Tracking {
     focus: FocusHandle,
     tokens: Tokens,
+    /// The window the menu opened from, which its glass bends.
+    under: Option<isize>,
     /// The menu, then each open submenu.
     panels: Vec<Panel>,
     choose: Option<Choose>,
@@ -429,7 +449,7 @@ impl Tracking {
             .h(panel.size.height)
             .py(px(INSET))
             .rounded(px(t.radius.md + INSET / 2.))
-            .bg(crate::backdrop::glass_fill(t))
+            .child(crate::backdrop::glass_ground(t, self.under, t.radius.md + INSET / 2.))
             .border_1()
             .border_color(crate::kit::ink(c.text, 0.12))
             .shadow(vec![
@@ -516,4 +536,21 @@ pub fn from_entries(entries: &[crate::MenuEntry]) -> (Vec<MenuItem>, Vec<crate::
     let mut flat = Vec::new();
     let items = walk(entries, &mut 0, &mut flat);
     (items, flat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shortcut_label;
+
+    #[test]
+    fn chords_read_as_windows_writes_them() {
+        assert_eq!(shortcut_label("cmd-shift-s"), "Ctrl+Shift+S");
+        assert_eq!(shortcut_label("CommandOrControl+Shift+C"), "Ctrl+Shift+C");
+        assert_eq!(shortcut_label("CommandOrControl+,"), "Ctrl+,");
+        assert_eq!(shortcut_label("Cmd+G"), "Ctrl+G");
+        assert_eq!(shortcut_label("CommandOrControl+Alt+N"), "Ctrl+Alt+N");
+        assert_eq!(shortcut_label("Ctrl++"), "Ctrl++");
+        assert_eq!(shortcut_label("cmd-minus"), "Ctrl+-");
+        assert_eq!(shortcut_label("Backspace"), "Backspace");
+    }
 }

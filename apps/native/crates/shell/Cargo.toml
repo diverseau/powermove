@@ -47,6 +47,7 @@ windows-061 = { package = "windows", version = "0.61.3", features = [
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
 ] }
 windows-numerics = "0.3"
 windows-sys = { version = "0.61", features = [

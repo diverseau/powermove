@@ -90,6 +90,11 @@ pub(crate) struct DirectXRenderer {
     active_render_target: Option<ID3D11RenderTargetView>,
     path_rasterization_vertices: Vec<PathRasterizationVertex>,
     path_sprites: Vec<PathSprite>,
+    /// Powermove (P-GLASS): a copy of each frame presented while glass in
+    /// another window wants it (until the instant), and how many were made.
+    frame_copy: Option<ID3D11Texture2D>,
+    frame_wanted_until: Option<std::time::Instant>,
+    frame_serial: u64,
 }
 
 /// Direct3D objects
@@ -330,7 +335,63 @@ impl DirectXRenderer {
             active_render_target: None,
             path_rasterization_vertices: Vec::new(),
             path_sprites: Vec::new(),
+            frame_copy: None,
+            frame_wanted_until: None,
+            frame_serial: 0,
         })
+    }
+
+    /// Powermove (P-GLASS): the last frame copied for glass, and its serial;
+    /// asking keeps frames copied for two seconds more.
+    pub(crate) fn frame_backdrop(&mut self) -> (Option<ID3D11Texture2D>, u64) {
+        self.frame_wanted_until =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+        (self.frame_copy.clone(), self.frame_serial)
+    }
+
+    /// Copies the frame just drawn (before it is presented, after which a
+    /// flip-model back buffer no longer holds it).
+    fn copy_frame(&mut self) -> Result<()> {
+        let devices = self.devices.as_ref().context("devices missing")?;
+        let resources = self.resources.as_ref().context("resources missing")?;
+        let render_target = resources
+            .render_target
+            .as_ref()
+            .context("render target missing")?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        unsafe { render_target.GetDesc(&mut desc) };
+        let fits = self.frame_copy.as_ref().is_some_and(|copy| {
+            let mut have = D3D11_TEXTURE2D_DESC::default();
+            unsafe { copy.GetDesc(&mut have) };
+            have.Width == desc.Width && have.Height == desc.Height
+        });
+        if !fits {
+            let mut texture = None;
+            unsafe {
+                devices.device.CreateTexture2D(
+                    &D3D11_TEXTURE2D_DESC {
+                        MipLevels: 1,
+                        ArraySize: 1,
+                        SampleDesc: DXGI_SAMPLE_DESC {
+                            Count: 1,
+                            Quality: 0,
+                        },
+                        Usage: D3D11_USAGE_DEFAULT,
+                        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                        CPUAccessFlags: 0,
+                        MiscFlags: 0,
+                        ..desc
+                    },
+                    None,
+                    Some(&mut texture),
+                )?
+            };
+            self.frame_copy = texture;
+        }
+        let copy = self.frame_copy.as_ref().context("frame copy missing")?;
+        unsafe { devices.device_context.CopyResource(copy, render_target) };
+        self.frame_serial += 1;
+        Ok(())
     }
 
     pub(crate) fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
@@ -483,6 +544,16 @@ impl DirectXRenderer {
             return Ok(());
         }
         self.render(scene, background_appearance)?;
+        match self.frame_wanted_until {
+            Some(until) if until > std::time::Instant::now() => self.copy_frame().log_err(),
+            Some(_) => {
+                // Nobody wants it any more: its memory goes.
+                self.frame_wanted_until = None;
+                self.frame_copy = None;
+                None
+            }
+            None => None,
+        };
         self.present()
     }
 

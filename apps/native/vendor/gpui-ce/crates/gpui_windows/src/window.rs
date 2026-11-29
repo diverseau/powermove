@@ -1604,6 +1604,31 @@ unsafe extern "system" fn window_procedure(
     result
 }
 
+/// Powermove (P-GLASS): the last frame window `hwnd` presented, copied on
+/// the GPU (BGRA, premultiplied, the window's device pixels), and a serial
+/// that grows with each copy: what glass in another window (a menu over it)
+/// bends. Asking keeps the window copying each frame it presents for two
+/// seconds; the first ask, with nothing copied yet, has it draw one.
+pub fn frame_backdrop(
+    hwnd: isize,
+) -> Option<(windows_061::Win32::Graphics::Direct3D11::ID3D11Texture2D, u64)> {
+    let inner = window_from_hwnd(HWND(hwnd as _))?;
+    let (texture, serial) = inner.state.renderer.try_borrow_mut().ok()?.frame_backdrop();
+    let Some(texture) = texture else {
+        inner.state.force_render_pending.set(true);
+        unsafe {
+            let _ = InvalidateRect(Some(HWND(hwnd as _)), None, false);
+        }
+        return None;
+    };
+    let texture = unsafe {
+        <windows_061::Win32::Graphics::Direct3D11::ID3D11Texture2D as windows_061::core::Interface>::from_raw(
+            windows::core::Interface::into_raw(texture),
+        )
+    };
+    Some((texture, serial))
+}
+
 pub(crate) fn window_from_hwnd(hwnd: HWND) -> Option<Rc<WindowsWindowInner>> {
     if hwnd.is_invalid() {
         return None;

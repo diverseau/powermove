@@ -92,10 +92,11 @@ pub fn update(choices: Vec<Choice>, dismiss: Option<String>) -> bool {
 
 fn show(owner: AnyWindowHandle, spec: Spec, sender: async_channel::Sender<Command>, cx: &mut App) -> Option<()> {
     let tokens = crate::macos::tokens();
-    let (frame, screen) = owner
+    let (frame, screen, under) = owner
         .update(cx, |_, w, cx| {
             let screen = w.display(cx).map(|d| d.visible_bounds()).unwrap_or_else(|| w.bounds());
-            (w.bounds(), screen)
+            let under = crate::native::NativeWindow::of(w).map(|n| n.hwnd());
+            (w.bounds(), screen, under)
         })
         .ok()?;
     let palette = spec.anchor.is_none();
@@ -153,6 +154,7 @@ fn show(owner: AnyWindowHandle, spec: Spec, sender: async_channel::Sender<Comman
                 search.update(cx, |f, cx| f.begin_editing(cx));
                 PickerView {
                     tokens,
+                    under,
                     picker,
                     search,
                     sender,
@@ -184,6 +186,8 @@ fn show(owner: AnyWindowHandle, spec: Spec, sender: async_channel::Sender<Comman
 
 struct PickerView {
     tokens: Tokens,
+    /// The window the panel opened over, which its glass bends.
+    under: Option<isize>,
     picker: Picker,
     search: Entity<TextField>,
     sender: async_channel::Sender<Command>,
@@ -428,9 +432,10 @@ impl Render for PickerView {
         // Liquid Glass under each panel, as macOS 26 gives the palette.
         let glass = crate::backdrop::GlassFrame::default();
         let radius = t.radius.md + INSET / 2.;
+        let under = self.under;
         let panel_style = |d: Div| {
             d.rounded(px(radius))
-                .bg(crate::backdrop::glass_fill(&t))
+                .child(crate::backdrop::glass_ground(&t, under, radius))
                 .border_1()
                 .border_color(crate::kit::ink(c.text, 0.12))
                 .shadow(vec![

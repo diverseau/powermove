@@ -188,6 +188,9 @@ mod workspace_sheet;
 #[path = "windows/backdrop.rs"]
 pub mod backdrop;
 #[cfg(windows)]
+#[path = "windows/glass.rs"]
+mod glass;
+#[cfg(windows)]
 #[path = "windows/transport.rs"]
 pub mod transport;
 #[cfg(windows)]
