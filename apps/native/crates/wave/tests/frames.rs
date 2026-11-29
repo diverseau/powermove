@@ -1,4 +1,4 @@
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", windows))]
 use image::{Rgba, RgbaImage};
 use pm_wave::*;
 use std::path::Path;
@@ -58,8 +58,11 @@ fn difference(a: &RgbaImage, b: &RgbaImage) -> (f64, f64) {
 }
 #[test]
 fn webgl_reference_frames() {
+    #[cfg(target_os = "macos")]
     let device = metal::Device::system_default().expect("Metal target required");
-    let mut r = WaveRenderer::new(&device).expect("Metal shader compilation");
+    #[cfg(windows)]
+    let device = default_device().expect("Direct3D 11 device required");
+    let mut r = WaveRenderer::new(&device).expect("shader compilation");
     let from = load("from.png");
     let to = load("to.png");
     let output = std::env::var_os("PM_WAVE_FRAMES").map(std::path::PathBuf::from);

@@ -8,3 +8,8 @@ pub use timeline::*;
 mod renderer;
 #[cfg(target_os = "macos")]
 pub use renderer::*;
+#[cfg(windows)]
+#[path = "renderer_d3d.rs"]
+mod renderer;
+#[cfg(windows)]
+pub use renderer::*;
