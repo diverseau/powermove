@@ -62,3 +62,10 @@ The composer's Send arrow is Pierre's `IconArrow` turned a quarter, its chevron
 (Claude and API or local models: Anthropic asks permission before its artwork is
 bundled) or OpenAI's blossom from `app/assets/settings-agent-icons` (see its
 `ATTRIBUTION.md`).
+
+## `windows/`
+
+Windows has no SF Symbols. Where macOS leaves a glyph to AppKit (Export's
+`square.and.arrow.up`, the pop-up chevrons, the sort arrows) Windows draws these
+instead, in `powermove/`'s grammar; macOS never reads them
+(`icons::system_stand_in`).

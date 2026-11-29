@@ -687,7 +687,7 @@ impl NativeControl {
             .h(px(self.height))
             .rounded(px(radius))
             .when_some(accent.filter(|_| enabled), |d, accent| {
-                d.bg(rgb(accent)).text_color(rgb(c.accent_text))
+                d.bg(rgb(accent)).text_color(rgb(c.selected_text))
             })
             .when(accent.is_none() || !enabled, |d| {
                 d.bg(ink(c.text, if pressed { 0.2 } else { 0.1 }))

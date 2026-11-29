@@ -721,7 +721,7 @@ impl FormView {
             .px(px(14.))
             .rounded(px(t.metrics.control_radius))
             .text_size(px(t.typography.title))
-            .when(b.default && enabled, |d| d.bg(rgb(c.accent)).text_color(rgb(c.accent_text)))
+            .when(b.default && enabled, |d| d.bg(rgb(c.accent)).text_color(rgb(c.selected_text)))
             .when(!(b.default && enabled), |d| d.bg(ink(c.text, 0.1)).text_color(rgb(c.text)))
             .when(!enabled, |d| d.opacity(0.45))
             .child(b.label.clone())

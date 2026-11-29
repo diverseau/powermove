@@ -150,6 +150,9 @@ pub mod canvas_text;
 #[path = "windows/picker_menu.rs"]
 pub mod picker_menu;
 #[cfg(windows)]
+#[path = "windows/toolbar.rs"]
+pub mod toolbar;
+#[cfg(windows)]
 #[path = "windows/transport.rs"]
 pub mod transport;
 #[cfg(windows)]

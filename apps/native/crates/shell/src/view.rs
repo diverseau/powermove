@@ -3233,6 +3233,9 @@ impl Render for Editor {
         // Windows: the canvas text slot over the text being edited.
         #[cfg(windows)]
         let root = root.children(crate::canvas_text::element(w));
+        // Windows: the toolbar the AppKit window has, drawn over the top.
+        #[cfg(windows)]
+        let root = root.children(self.host.clone().map(|host| crate::toolbar::element(&host, w)));
         root
     }
 }

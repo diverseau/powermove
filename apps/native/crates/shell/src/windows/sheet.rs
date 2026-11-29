@@ -363,7 +363,7 @@ impl AlertView {
             .h(px(BUTTON))
             .rounded(px(t.metrics.control_radius))
             .text_size(px(t.typography.body))
-            .when(b.default, |d| d.bg(rgb(c.accent)).text_color(rgb(c.accent_text)))
+            .when(b.default, |d| d.bg(rgb(c.accent)).text_color(rgb(c.selected_text)))
             .when(!b.default, |d| {
                 d.bg(ink(c.text, 0.1)).text_color(rgb(if b.destructive { c.danger } else { c.text }))
             })

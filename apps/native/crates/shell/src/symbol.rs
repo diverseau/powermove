@@ -105,11 +105,17 @@ fn draw(
 #[cfg(not(target_os = "macos"))]
 fn system_symbol(
     name: &str,
-    _points: f32,
+    points: f32,
     _weight: Weight,
-    _color: u32,
-    _scale: f32,
+    color: u32,
+    scale: f32,
 ) -> Option<Arc<RenderImage>> {
+    if let Some(glyph) = crate::icons::system_stand_in(name) {
+        let side = (points * scale).ceil().max(1.) as u32;
+        let pixels = crate::icons::tinted_bgra(glyph, side, color, 0.)?;
+        let buffer = image::RgbaImage::from_raw(side, side, pixels)?;
+        return Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])));
+    }
     thread_local! {
         static REPORTED: RefCell<std::collections::HashSet<String>> = RefCell::default();
     }

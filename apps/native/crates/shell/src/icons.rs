@@ -36,6 +36,34 @@ macro_rules! drawn {
     };
 }
 
+/// On Windows, where no SF Symbol exists, the glyph drawn for one macOS
+/// leaves to AppKit (`icons/windows`, in `powermove/`'s grammar).
+#[cfg(not(target_os = "macos"))]
+pub fn system_stand_in(name: &str) -> Option<Glyph> {
+    macro_rules! windows {
+        ($name:literal) => {
+            include_str!(concat!("../icons/windows/", $name, ".svg"))
+        };
+    }
+    let svg = match name {
+        "square.and.arrow.up" => windows!("square-and-arrow-up"),
+        "chevron.up.chevron.down" => windows!("chevron-up-chevron-down"),
+        "arrow.up.arrow.down" => windows!("arrow-up-arrow-down"),
+        "cube" => windows!("cube"),
+        "repeat" => windows!("repeat"),
+        "tray" => windows!("tray"),
+        _ => return None,
+    };
+    Some(Glyph {
+        svg,
+        turns: 0,
+        mirror: false,
+        size: 1.,
+        color: None,
+        full_color: false,
+    })
+}
+
 /// The vendored glyph that stands for SF Symbol `name`, if one does.
 pub fn glyph(name: &str) -> Option<Glyph> {
     let g = |svg| {
