@@ -993,6 +993,12 @@ struct Tip {
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = &self.tokens;
+        // Windows: a drawn menu holds the pointer in its own window, so the
+        // tooltip under it never hears the pointer leave; it hides instead.
+        #[cfg(windows)]
+        if crate::popup_menu::is_open() || crate::picker_menu::is_open() {
+            return div();
+        }
         // GPUI anchors a tooltip at the pointer: sit just below it.
         div().pt(px(t.space.md)).pl(px(t.space.xs)).child(
             div()

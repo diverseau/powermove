@@ -158,6 +158,8 @@ fn open(
                 Anchor::Below(b) | Anchor::Above(b) => f32::from(b.size.width),
                 Anchor::Point(_) => 0.,
             };
+            // A tooltip up over the parent steps aside (`kit::Tip`).
+            w.refresh();
             let screen = w
                 .display(cx)
                 .map(|d| d.visible_bounds())
