@@ -318,7 +318,7 @@ fn claude_arguments_do_not_escalate_editor() {
     let settings: Value =
         serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1])
             .unwrap();
-    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], !cfg!(windows));
     assert_eq!(settings["sandbox"]["autoAllowBashIfSandboxed"], false);
 }
 #[test]

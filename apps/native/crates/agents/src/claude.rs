@@ -8,6 +8,12 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Whether Claude Code may only start inside its sandbox. Windows has none
+/// for it yet ("feature gate off"), so there Claude runs unsandboxed: a
+/// shell command is then never auto-allowed (`autoAllowBashIfSandboxed`
+/// needs the sandbox) and goes to Powermove's approval instead.
+pub(crate) const SANDBOX_REQUIRED: bool = !cfg!(windows);
+
 pub fn user_message(prompt: &str, images: &[String]) -> Value {
     let prompt = if images.is_empty() {
         prompt.into()
@@ -591,7 +597,7 @@ impl Options {
             ]);
         } else {
             let editor = self.authority.access == Access::Editor;
-            let mut sandbox = json!({"enabled":true,"autoAllowBashIfSandboxed":!editor,"allowUnsandboxedCommands":!editor,"failIfUnavailable":true});
+            let mut sandbox = json!({"enabled":true,"autoAllowBashIfSandboxed":!editor,"allowUnsandboxedCommands":!editor,"failIfUnavailable":SANDBOX_REQUIRED});
             if !editor {
                 sandbox["network"] = json!({"allowedDomains":["*"],"allowLocalBinding":true});
             }

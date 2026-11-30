@@ -97,13 +97,15 @@ impl Options {
         } else {
             let editor = authority.access == Access::Editor;
             let mut sandbox = json!({"enabled":true,"autoAllowBashIfSandboxed":!editor,
-                "allowUnsandboxedCommands":asking,"failIfUnavailable":true});
+                "allowUnsandboxedCommands":asking,"failIfUnavailable":claude::SANDBOX_REQUIRED});
             if !editor {
                 sandbox["network"] = json!({"allowedDomains":["*"],"allowLocalBinding":true});
             }
+            // Bash is pre-allowed only inside the sandbox: unsandboxed
+            // (Windows), each command goes to Powermove's approval card.
             let mut tools = if editor {
                 EDITOR_TOOLS.to_owned()
-            } else if asking {
+            } else if asking || !claude::SANDBOX_REQUIRED {
                 PROJECT_TOOLS
                     .split(',')
                     .filter(|t| *t != "Bash")

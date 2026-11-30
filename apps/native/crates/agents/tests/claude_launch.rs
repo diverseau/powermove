@@ -49,6 +49,24 @@ fn native_claude_profiles_preserve_project_arguments_and_confine_editor_tools() 
                 };
             }
         }
+        // Windows: Claude Code has no sandbox there, so it may start without
+        // one, and Bash is never pre-allowed (each command asks).
+        if cfg!(windows) {
+            if let Some(i) = expected.iter().position(|s| s == "--settings") {
+                let mut settings: Value = serde_json::from_str(&expected[i + 1]).unwrap();
+                settings["sandbox"]["failIfUnavailable"] = false.into();
+                expected[i + 1] = settings.to_string();
+            }
+            if access == Access::Project
+                && let Some(i) = expected.iter().position(|s| s == "--allowedTools")
+            {
+                expected[i + 1] = expected[i + 1]
+                    .split(',')
+                    .filter(|t| *t != "Bash")
+                    .collect::<Vec<_>>()
+                    .join(",");
+            }
+        }
         // These CLI values are parsed as JSON; property order has no meaning.
         // All flag/value positions and other bytes are compared exactly.
         assert_eq!(actual.len(), expected.len());
