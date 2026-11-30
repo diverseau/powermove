@@ -560,6 +560,31 @@ fn review_keys(name: &str, cx: &mut App) {
         }
     });
 }
+/// A pointer step's editor coordinates (`click:x:y`) in `target`'s own.
+fn review_local(name: &str, editor: AnyWindowHandle, target: AnyWindowHandle, cx: &mut App) -> String {
+    let origin = |h: AnyWindowHandle, cx: &mut App| h.update(cx, |_, w, _| w.bounds().origin).ok();
+    let (Some(from), Some(to)) = (origin(editor, cx), origin(target, cx)) else {
+        return name.into();
+    };
+    let mut parts = name.split(':');
+    let kind = parts.next().unwrap_or_default();
+    let pointer = matches!(
+        kind,
+        "pointer" | "click" | "dblclick" | "rclick" | "drag" | "press" | "move" | "release"
+    );
+    if editor == target || !pointer {
+        return name.into();
+    }
+    let shift = [f32::from(from.x - to.x), f32::from(from.y - to.y)];
+    let mut out = vec![kind.to_owned()];
+    for (i, v) in parts.enumerate() {
+        out.push(match v.parse::<f32>() {
+            Ok(n) => (n + shift[i % 2]).to_string(),
+            Err(_) => v.to_owned(),
+        });
+    }
+    out.join(":")
+}
 /// The app's visible window in front (a sheet, a menu, the tab its group
 /// shows).
 fn review_front(cx: &mut App) -> Option<AnyWindowHandle> {
@@ -642,10 +667,11 @@ fn review_open(editor: WeakEntity<view::Editor>, handle: AnyWindowHandle, cx: &m
                 }
                 // Pointer steps go to the app's window in front, as a real
                 // pointer would (a menu, an overlay, the tab its group shows).
-                let target = cx.update(review_front);
+                // Their coordinates are the editor's, as a capture shows them.
+                let target = cx.update(review_front).unwrap_or(handle);
+                let local = cx.update(|cx| review_local(name, handle, target, cx));
                 if target
-                    .unwrap_or(handle)
-                    .update(cx, |_, window, cx| review_pointer(name, window, cx))
+                    .update(cx, |_, window, cx| review_pointer(&local, window, cx))
                     .unwrap_or(false)
                 {
                     wait = 1;

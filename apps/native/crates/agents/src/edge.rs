@@ -119,7 +119,9 @@ impl FakeKeychain {
     fn with<T>(&self, change: impl FnOnce(&mut Items) -> (T, bool)) -> Result<T, String> {
         let lock = std::fs::OpenOptions::new()
             .create(true)
-            .append(true)
+            // Write access (not append only): Windows locks need it.
+            .write(true)
+            .truncate(false)
             .open(self.0.with_extension("json.lock"))
             .map_err(|e| e.to_string())?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);

@@ -639,7 +639,13 @@ fn curl(url: &str, max_bytes: u64) -> io::Result<std::process::Child> {
     if !url.starts_with("https://registry.npmjs.org/") || url.contains(['\r', '\n', '\\']) {
         return Err(error("Only public npm HTTPS URLs are supported"));
     }
-    std::process::Command::new("/usr/bin/curl")
+    // The system's own curl, by its full path (Windows ships one too).
+    #[cfg(windows)]
+    let program = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
+        .join(r"System32\curl.exe");
+    #[cfg(not(windows))]
+    let program = PathBuf::from("/usr/bin/curl");
+    std::process::Command::new(program)
         .args([
             "--disable",
             "--fail",

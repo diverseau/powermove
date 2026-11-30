@@ -327,7 +327,9 @@ impl FileLock {
     fn take(path: &Path) -> Result<Self, String> {
         let file = fs::OpenOptions::new()
             .create(true)
-            .append(true)
+            // Write access (not append only): Windows locks need it.
+            .write(true)
+            .truncate(false)
             .open(path)
             .map_err(|e| e.to_string())?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
